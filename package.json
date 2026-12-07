@@ -1,0 +1,58 @@
+{
+  "name": "@palmui/modal",
+  "version": "0.1.0",
+  "description": "Framework-independent Palm UI modal controller and native dialog/drawer binding",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/palmui/modal.git"
+  },
+  "files": [
+    "dist",
+    "styles",
+    "src",
+    "README.md",
+    "LICENSE",
+    "licenses",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./styles.css": "./styles/index.css",
+    "./dialog.css": "./styles/dialog.css",
+    "./drawer.css": "./styles/drawer.css",
+    "./package.json": "./package.json"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "dependencies": {
+    "@palmui/core": "^0.1.0",
+    "focus-trap": "8.2.4"
+  },
+  "peerDependencies": {
+    "@palmui/tokens": "^0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:browser": "playwright test",
+    "serve": "vite --host 127.0.0.1 --port 5174 --strictPort",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@playwright/test": "1.65.0",
+    "vite": "8.3.6"
+  }
+}

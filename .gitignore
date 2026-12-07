@@ -1,0 +1,6 @@
+dist/
+node_modules/
+.dependencies/
+*.tgz
+playwright-report/
+test-results/

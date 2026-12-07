@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/core
+          ref: 39f8f9d5bd918a6cef9960672da3b4999d658645
+          path: .dependencies/core
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/tokens
+          ref: 1cf81476c9bd078bc2ac2c74eced886d48d061e4
+          path: .dependencies/tokens
+          persist-credentials: false
+      - name: Pack independent dependencies
+        run: |
+          (cd .dependencies/core && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
+          (cd .dependencies/tokens && npm pack --pack-destination "$RUNNER_TEMP")
+      - run: npm install --ignore-scripts --no-save "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz"
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - name: Verify packaged API
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm init -y >/dev/null
+          npm install --ignore-scripts "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" "$RUNNER_TEMP/palmui-modal-0.1.0.tgz"
+          node --input-type=module -e "import { createModalController, createModalService, mountDialog } from '@palmui/modal'; import { accessSync } from 'node:fs'; import assert from 'node:assert/strict'; assert.equal(createModalController().getSnapshot().open,false); assert.equal(createModalService().getSnapshot().length,0); assert.equal(typeof mountDialog,'function'); accessSync(new URL(import.meta.resolve('@palmui/modal/styles.css')));"
