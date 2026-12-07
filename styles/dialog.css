@@ -1,0 +1,29 @@
+/* Palm UI native dialog; see THIRD_PARTY_NOTICES.md. */
+.palm-ui-dialog { position: fixed; inset: 0; margin: 0; box-sizing: border-box; inline-size: 100%; block-size: 100%; max-inline-size: none; max-block-size: none; padding: var(--palm-space-5); border: 0; border-radius: 0; background: transparent; color: var(--palm-dialog-foreground); font-family: var(--palm-font-family-sans); overflow: hidden; }
+.palm-ui-dialog[open] { display: grid; place-items: center; }
+.palm-ui-dialog::backdrop { background: color-mix(in srgb, var(--palm-dialog-backdrop) 78%, transparent); }
+.palm-ui-dialog__panel { position: relative; display: flex; flex-direction: column; box-sizing: border-box; inline-size: 100%; max-inline-size: var(--palm-dialog-width); max-block-size: min(var(--palm-dialog-max-height), 100%); min-inline-size: 0; border: var(--palm-control-border-width) solid var(--palm-dialog-border); border-radius: var(--palm-radius-card); background: var(--palm-dialog-background); color: var(--palm-dialog-foreground); overflow: hidden; outline: none; }
+.palm-ui-dialog__header { flex-shrink: 0; display: flex; justify-content: space-between; gap: var(--palm-space-4); align-items: center; padding: var(--palm-space-4) var(--palm-space-5); border-bottom: var(--palm-control-border-width) solid var(--palm-dialog-divider); }
+.palm-ui-dialog__title { margin: 0; font-size: var(--palm-font-size-lg); font-weight: var(--palm-font-weight-semibold); overflow-wrap: anywhere; }
+.palm-ui-dialog__body { flex: 1; min-block-size: 0; padding: var(--palm-space-5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--palm-color-border-control) transparent; font-size: var(--palm-font-size-md); line-height: var(--palm-font-leading-body); color: var(--palm-dialog-muted); overflow-wrap: anywhere; }
+.palm-ui-dialog__description { margin: 0 0 var(--palm-space-5); }
+.palm-ui-dialog__footer { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--palm-space-2); padding: var(--palm-space-4) var(--palm-space-5); border-top: var(--palm-control-border-width) solid var(--palm-dialog-divider); }
+.palm-ui-dialog__close { flex-shrink: 0; display: grid; place-items: center; margin: calc(var(--palm-space-2) * -1); background: transparent; border: 0; border-radius: var(--palm-radius-control); color: var(--palm-color-text-muted); cursor: pointer; min-inline-size: var(--palm-control-height); min-block-size: var(--palm-control-height); padding: var(--palm-space-2); }
+.palm-ui-dialog__close:hover { color: var(--palm-dialog-foreground); }
+.palm-ui-dialog__panel--compact > .palm-ui-dialog__header { position: absolute; inset-block-start: var(--palm-space-4); inset-inline-end: var(--palm-space-4); padding: 0; border: 0; z-index: 1; }
+.palm-ui-dialog__panel--compact > .palm-ui-dialog__header > .palm-ui-dialog__title { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.palm-ui-dialog__panel--compact > .palm-ui-dialog__body { padding: var(--palm-space-6); padding-block-start: var(--palm-space-12); }
+.palm-ui-dialog[data-state="opening"] > .palm-ui-dialog__panel { animation: palm-ui-dialog-in var(--palm-dialog-motion-duration) var(--palm-dialog-motion-easing) both; }
+.palm-ui-dialog[data-state="closing"] > .palm-ui-dialog__panel { animation: palm-ui-dialog-out var(--palm-dialog-motion-duration) var(--palm-dialog-motion-easing) both; }
+@keyframes palm-ui-dialog-in { from { opacity: 0; transform: translateY(var(--palm-space-2)) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes palm-ui-dialog-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(var(--palm-space-2)) scale(.98); } }
+@media (max-width: 680px) {
+  .palm-ui-dialog { padding: var(--palm-space-3); }
+  .palm-ui-dialog[open]:not(.palm-ui-dialog--drawer) { align-items: end; }
+  .palm-ui-dialog__panel { max-inline-size: 100%; max-block-size: 95dvh; }
+  .palm-ui-dialog__footer { padding-block-end: max(var(--palm-space-4), env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) { .palm-ui-dialog .palm-ui-dialog__panel { animation: none; } }
+@media (forced-colors: active) { .palm-ui-dialog__panel { border-color: CanvasText; } .palm-ui-dialog__panel:focus-visible { outline: var(--palm-control-indicator-width) solid Highlight; outline-offset: var(--palm-control-border-width); } }
+.palm-ui-dialog__close:focus-visible { outline: 2px solid var(--palm-color-focus); outline-offset: 3px; }
+@media (forced-colors: active) { .palm-ui-dialog__close:focus-visible { outline-color: Highlight; } }

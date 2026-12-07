@@ -1,0 +1,25 @@
+/* Geometry is separate; the native dialog owns focus, layers and lifecycle. */
+.palm-ui-dialog--drawer[open] { --palm-drawer-size: initial; padding: 0; block-size: 100dvh; place-items: stretch; }
+.palm-ui-dialog--drawer::backdrop { background: color-mix(in srgb, var(--palm-drawer-backdrop) 78%, transparent); }
+.palm-ui-dialog--drawer > .palm-ui-dialog__panel { max-inline-size: 100%; max-block-size: 100%; background: var(--palm-drawer-background); color: var(--palm-drawer-foreground); border: 0 solid var(--palm-drawer-border); }
+.palm-ui-dialog--drawer > .palm-ui-dialog__panel > .palm-ui-dialog__header, .palm-ui-dialog--drawer > .palm-ui-dialog__panel > .palm-ui-dialog__footer { border-color: var(--palm-drawer-divider); }
+.palm-ui-dialog--drawer > .palm-ui-dialog__panel > .palm-ui-dialog__body { color: var(--palm-drawer-muted); }
+.palm-ui-dialog--drawer > .palm-ui-dialog__panel > .palm-ui-dialog__footer { padding-block-end: max(var(--palm-space-4), env(safe-area-inset-bottom)); }
+.palm-ui-dialog--drawer[data-side="left"], .palm-ui-dialog--drawer[data-side="right"] { --palm-drawer-translate-y: 0%; }
+.palm-ui-dialog--drawer[data-side="left"] { justify-items: left; --palm-drawer-translate-x: -100%; }
+.palm-ui-dialog--drawer[data-side="right"] { justify-items: right; --palm-drawer-translate-x: 100%; }
+.palm-ui-dialog--drawer[data-side="left"] > .palm-ui-dialog__panel, .palm-ui-dialog--drawer[data-side="right"] > .palm-ui-dialog__panel { inline-size: min(var(--palm-drawer-size, var(--palm-drawer-width)), 100%); block-size: 100%; }
+.palm-ui-dialog--drawer[data-side="left"] > .palm-ui-dialog__panel { border-right-width: var(--palm-control-border-width); border-radius: 0 var(--palm-radius-card) var(--palm-radius-card) 0; }
+.palm-ui-dialog--drawer[data-side="right"] > .palm-ui-dialog__panel { border-left-width: var(--palm-control-border-width); border-radius: var(--palm-radius-card) 0 0 var(--palm-radius-card); }
+.palm-ui-dialog--drawer[data-side="top"], .palm-ui-dialog--drawer[data-side="bottom"] { --palm-drawer-translate-x: 0%; }
+.palm-ui-dialog--drawer[data-side="top"] { align-items: start; --palm-drawer-translate-y: -100%; }
+.palm-ui-dialog--drawer[data-side="bottom"] { align-items: end; --palm-drawer-translate-y: 100%; }
+.palm-ui-dialog--drawer[data-side="top"] > .palm-ui-dialog__panel, .palm-ui-dialog--drawer[data-side="bottom"] > .palm-ui-dialog__panel { inline-size: 100%; block-size: min(var(--palm-drawer-size, var(--palm-drawer-height)), 100%); }
+.palm-ui-dialog--drawer[data-side="top"] > .palm-ui-dialog__panel { border-bottom-width: var(--palm-control-border-width); border-radius: 0 0 var(--palm-radius-card) var(--palm-radius-card); }
+.palm-ui-dialog--drawer[data-side="bottom"] > .palm-ui-dialog__panel { border-top-width: var(--palm-control-border-width); border-radius: var(--palm-radius-card) var(--palm-radius-card) 0 0; }
+.palm-ui-dialog--drawer[data-state="opening"] > .palm-ui-dialog__panel { animation: palm-ui-dialog-drawer-in var(--palm-drawer-motion-duration) var(--palm-drawer-motion-easing) both; }
+.palm-ui-dialog--drawer[data-state="closing"] > .palm-ui-dialog__panel { animation: palm-ui-dialog-drawer-out var(--palm-drawer-motion-duration) var(--palm-drawer-motion-easing) both; }
+@keyframes palm-ui-dialog-drawer-in { from { transform: translate(var(--palm-drawer-translate-x), var(--palm-drawer-translate-y)); } to { transform: translate(0, 0); } }
+@keyframes palm-ui-dialog-drawer-out { from { transform: translate(0, 0); } to { transform: translate(var(--palm-drawer-translate-x), var(--palm-drawer-translate-y)); } }
+@media (prefers-reduced-motion: reduce) { .palm-ui-dialog--drawer[data-state] > .palm-ui-dialog__panel { animation: none; } }
+@media (forced-colors: active) { .palm-ui-dialog--drawer > .palm-ui-dialog__panel { border-color: CanvasText; } }

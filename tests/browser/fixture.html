@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-palm-theme="midnight">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Palm UI modal contract</title></head>
+<body>
+<button id="opener">Open</button>
+<script type="module">
+import '@palmui/tokens/palm.css';
+import '../../styles/index.css';
+import { mountDialog } from '../../dist/index.js';
+let sequence = 0;
+window.create = (options = {}, parent = document.body) => {
+  const id = 'dialog-' + ++sequence;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'palm-ui-dialog';
+  dialog.id = id;
+  dialog.setAttribute('aria-label', id);
+  const panel = document.createElement('section');
+  panel.className = 'palm-ui-dialog__panel';
+  const header = document.createElement('header');
+  header.className = 'palm-ui-dialog__header';
+  const close = document.createElement('button');
+  close.type = 'button'; close.dataset.modalClose = ''; close.textContent = 'Close';
+  header.append(close);
+  const body = document.createElement('div'); body.className = 'palm-ui-dialog__body';
+  const input = document.createElement('input'); input.setAttribute('aria-label', 'Name');
+  const end = document.createElement('button'); end.type = 'button'; end.textContent = 'Last';
+  body.append(input, end); panel.append(header, body); dialog.append(panel); parent.append(dialog);
+  const events = [];
+  const binding = mountDialog(dialog, { ...options, onEvent: event => events.push(event) });
+  return { dialog, panel, input, end, close, binding, controller: binding.controller, events };
+};
+document.body.dataset.ready = 'true';
+</script></body></html>
