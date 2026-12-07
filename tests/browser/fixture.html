@@ -6,7 +6,8 @@
 <script type="module">
 import '@palmui/tokens/palm.css';
 import '../../styles/index.css';
-import { mountDialog } from '../../dist/index.js';
+import { mountDialog, mountModalHost } from '../../dist/index.js';
+window.mountModalHost = mountModalHost;
 let sequence = 0;
 window.create = (options = {}, parent = document.body) => {
   const id = 'dialog-' + ++sequence;

@@ -60,3 +60,11 @@ test('host ownership is exclusive, ordinary host teardown allows rehosting, disp
   assert.equal((await second.closed).reason, 'dispose');
   assert.throws(() => service.open({ title: 'No' }), /disposed/);
 });
+
+test('host content uses the same result-owning close path', async () => {
+  const service = createModalService();
+  const handle = service.open({ title: 'Result' });
+  assert.equal(await service.close(handle.id, { id: 7 }), true);
+  assert.deepEqual(await handle.closed, { reason: 'programmatic', value: { id: 7 } });
+  assert.equal(await service.close(handle.id, 9), true);
+});

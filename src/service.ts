@@ -23,6 +23,7 @@ export interface ModalService<Options extends object = { title: string }> extend
   closeAll(): Promise<boolean>;
   host(): Cleanup;
   attach(id: string, controls: ModalHostControls | undefined): void;
+  close<Value = unknown>(id: string, value?: Value): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   finish(id: string, reason: ModalCloseReason): void;
   dispose(): void;
@@ -133,6 +134,7 @@ export function createModalService<Options extends object = { title: string }>()
       const session = sessions.get(id);
       if (session) session.controls = controls;
     },
+    close(id, value) { return sessions.get(id)?.handle.close(value) ?? Promise.resolve(true); },
     cancel(id) {
       const session = sessions.get(id);
       if (!session) return Promise.resolve(true);

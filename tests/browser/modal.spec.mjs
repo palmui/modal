@@ -122,3 +122,40 @@ test('a closing animation retains the native top layer and reopening cancels sta
   await expect(page.locator('#dialog-1')).toHaveAttribute('data-state', 'open');
   expect(await page.evaluate(() => window.a.events.some(event => event.type === 'after-close'))).toBe(false);
 });
+
+test('Vanilla host renders safe text and custom content shares guarded programmatic result', async ({ page }) => {
+  await page.evaluate(() => {
+    window.host = window.mountModalHost(document.body);
+    window.handle = window.host.service.open({ title: 'Edit', content: '<img src=x onerror=alert(1)>' });
+  });
+  const dialog = page.getByRole('dialog', { name: 'Edit' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('<img src=x onerror=alert(1)>');
+  await expect(dialog.locator('img')).toHaveCount(0);
+  await page.evaluate(() => {
+    window.handle.update({ title: 'Updated', render(container, context) {
+      const button = document.createElement('button');
+      button.textContent = 'Save';
+      button.onclick = () => context.close(42);
+      container.append(button);
+      return () => { window.cleaned = (window.cleaned || 0) + 1; };
+    } });
+  });
+  await page.getByRole('button', { name: 'Save' }).click();
+  expect(await page.evaluate(() => window.handle.closed)).toEqual({ reason: 'programmatic', value: 42 });
+  await expect(page.getByRole('dialog', { name: 'Updated' })).toHaveCount(0);
+  expect(await page.evaluate(() => window.cleaned)).toBe(1);
+});
+
+test('host owns independent entries and resolves outstanding results on teardown', async ({ page }) => {
+  await page.evaluate(() => {
+    window.host = window.mountModalHost(document.body);
+    window.first = window.host.service.open({ title: 'First' });
+    window.second = window.host.service.open({ title: 'Second', side: 'right' });
+  });
+  await expect(page.getByRole('dialog', { name: 'Second' })).toBeVisible();
+  await page.evaluate(() => window.host.destroy());
+  expect(await page.evaluate(async () => [await window.first.closed, await window.second.closed])).toEqual([{ reason: 'dispose', value: undefined }, { reason: 'dispose', value: undefined }]);
+  await expect(page.locator('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.getPropertyValue('overflow-y'))).toBe('');
+});

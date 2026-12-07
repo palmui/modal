@@ -43,7 +43,24 @@ A controlled adapter uses `onOpenChange(next, context)`: return false to reject 
 
 `createModalService<Options>()` is an isolated headless registry with immutable entry snapshots. Its host calls `host()`, renders each entry, attaches `{close, requestClose, focus}` controls, and calls `finish(id, reason)` after the rendered exit. A handle has `closed`, `close(value?)`, `update(patch)`, and `focus()`. The first accepted close retains its result; veto allows retry; only programmatic completion returns a value. `closeAll` proceeds top-down, stopping at veto. One live host per service; host release settles pending results, and explicit disposal is terminal. Renderer-specific content is a generic payload; Vue components are not part of this package.
 
-A dedicated programmatic Vanilla renderer is not included in this initial release; a host can render entries with the native binding. The package is not yet published to npm.
+A Vanilla renderer is available as `mountModalHost(container, service?)`:
+
+```ts
+const host = mountModalHost(document.body);
+const handle = host.service.open<number>({
+  title: 'Confirm',
+  render(container, { close }) {
+    const button = document.createElement('button');
+    button.textContent = 'Save';
+    button.onclick = () => { void close(42); };
+    container.append(button);
+  },
+});
+const result = await handle.closed;
+host.destroy();
+```
+
+Text `content`, title and description are escaped. A custom `render` callback may return a cleanup function; replacing the renderer or destroying the entry invokes it. Updates to unrelated options do not recreate the content. The service `close(id, value)` is the renderer-facing equivalent of the handle command. The package is not yet published to npm.
 
 ## Development
 
