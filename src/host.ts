@@ -23,7 +23,7 @@ export interface NativeModalHost {
   readonly service: ModalService<NativeModalOptions>;
   destroy(): void;
 }
-interface Mounted { update(entry: ModalEntry<NativeModalOptions>): void; destroy(): void }
+interface Mounted { update(entry: ModalEntry<NativeModalOptions>): void; destroy(): void; report(error: unknown): void }
 let descriptionSequence = 0;
 function descriptionId(document: Document): string {
   let id: string;
@@ -115,9 +115,11 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
         binding.controller.setOpen(true);
       }
     } catch (error) {
-      try { destroy(); } finally { report(options, error); service.finish(id, 'dispose'); }
+      try { destroy(); } catch (cleanupError) { report(options, cleanupError); }
+      report(options, error);
+      service.finish(id, 'dispose');
     }
-    return { update: apply, destroy };
+    return { update: apply, destroy, report: error => report(options, error) };
   }
   function sync() {
     if (disposed) return;
@@ -129,7 +131,10 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
         const entries = service.getSnapshot();
         const ids = new Set(entries.map(entry => entry.id));
         for (const [id, record] of mounted) {
-          if (!ids.has(id)) { mounted.delete(id); record.destroy(); }
+          if (!ids.has(id)) {
+            mounted.delete(id);
+            try { record.destroy(); } catch (error) { record.report(error); }
+          }
         }
         for (const entry of entries) {
           if (!service.getSnapshot().some(item => item.id === entry.id)) continue;
@@ -139,7 +144,9 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
             try { record.update(entry); }
             catch (error) {
               mounted.delete(entry.id);
-              try { record.destroy(); } finally { report(entry.options, error); service.finish(entry.id, 'dispose'); }
+              try { record.destroy(); } catch (cleanupError) { record.report(cleanupError); }
+              report(entry.options, error);
+              service.finish(entry.id, 'dispose');
             }
           }
         }
@@ -148,7 +155,12 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
   }
   let unsubscribe: Cleanup;
   try { unsubscribe = service.subscribe(sync); sync(); }
-  catch (error) { for (const record of mounted.values()) record.destroy(); releaseHost(); throw error; }
+  catch (error) {
+    for (const record of mounted.values()) { try { record.destroy(); } catch (cleanupError) { record.report(cleanupError); } }
+    mounted.clear();
+    releaseHost();
+    throw error;
+  }
   return {
     service,
     destroy() {

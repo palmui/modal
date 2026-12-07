@@ -28,6 +28,7 @@ export interface ModalService<Options extends object = { title: string }> extend
   finish(id: string, reason: ModalCloseReason): void;
   dispose(): void;
 }
+export interface ModalServiceConfig { onError?: ((error: unknown) => void) | undefined }
 interface Session<Options extends object> {
   entry: ModalEntry<Options>;
   handle: ModalHandle<unknown, Options>;
@@ -36,14 +37,16 @@ interface Session<Options extends object> {
   value: unknown;
   pending: Promise<boolean> | undefined;
   accepted: boolean;
+  settlement: AbortController;
 }
 
-export function createModalService<Options extends object = { title: string }>(): ModalService<Options> {
+export function createModalService<Options extends object = { title: string }>(config: ModalServiceConfig = {}): ModalService<Options> {
   const store = createStore<readonly ModalEntry<Options>[]>(Object.freeze([]));
   const sessions = new Map<string, Session<Options>>();
-  let sequence = 0, disposed = false, hosted = false;
+  let sequence = 0, disposed = false, hosted = false, releasing = false;
   function publish() {
-    store.setSnapshot(Object.freeze([...sessions.values()].map(session => session.entry)));
+    try { store.setSnapshot(Object.freeze([...sessions.values()].map(session => session.entry))); }
+    catch (error) { try { config.onError?.(error); } catch { /* observer */ } }
   }
   function finish(id: string, reason: ModalCloseReason) {
     const session = sessions.get(id);
@@ -52,6 +55,7 @@ export function createModalService<Options extends object = { title: string }>()
     const value = reason === 'programmatic' ? session.value : undefined;
     session.controls = undefined;
     session.value = undefined;
+    session.settlement.abort(reason);
     session.resolve(Object.freeze({ reason, value }));
     publish();
   }
@@ -63,12 +67,14 @@ export function createModalService<Options extends object = { title: string }>()
     for (const session of all.reverse()) {
       session.controls = undefined;
       session.value = undefined;
+      session.settlement.abort('dispose');
       session.resolve(Object.freeze({ reason: 'dispose', value: undefined }));
     }
     publish();
   }
   function open<Value = void>(options: Options): ModalHandle<Value, Options> {
     if (disposed) throw new Error('Modal service is disposed');
+    if (releasing) throw new Error('Modal service host is being released');
     const id = 'palm-ui-programmatic-modal-' + ++sequence;
     let resolve!: (result: ModalResult<unknown>) => void;
     const closed = new Promise<ModalResult<unknown>>(done => { resolve = done; });
@@ -85,7 +91,15 @@ export function createModalService<Options extends object = { title: string }>()
           if (sessions.get(id) !== session) return false;
           return controls.close();
         });
-        const pending = Promise.race([attempt, closed.then(result => result.reason === 'programmatic')])
+        const signal = session.settlement.signal;
+        let remove: Cleanup = () => {};
+        const settlement = new Promise<boolean>(resolve => {
+          if (signal.aborted) { resolve(signal.reason === 'programmatic'); return; }
+          const onAbort = () => resolve(signal.reason === 'programmatic');
+          signal.addEventListener('abort', onAbort, { once: true });
+          remove = () => signal.removeEventListener('abort', onAbort);
+        });
+        const pending = Promise.race([attempt, settlement])
           .then(accepted => {
             if (sessions.get(id) === session) {
               session.accepted = accepted;
@@ -93,7 +107,7 @@ export function createModalService<Options extends object = { title: string }>()
             }
             return accepted;
           }, error => { session.value = undefined; throw error; })
-          .finally(() => { if (session.pending === pending) session.pending = undefined; });
+          .finally(() => { remove(); if (session.pending === pending) session.pending = undefined; });
         session.pending = pending;
         return pending;
       },
@@ -108,7 +122,7 @@ export function createModalService<Options extends object = { title: string }>()
     };
     sessions.set(id, {
       entry: Object.freeze({ id, options: Object.freeze({ ...options }) }),
-      handle, resolve, controls: undefined, value: undefined, pending: undefined, accepted: false,
+      handle, resolve, controls: undefined, value: undefined, pending: undefined, accepted: false, settlement: new AbortController(),
     });
     publish();
     return handle as ModalHandle<Value, Options>;
@@ -125,10 +139,14 @@ export function createModalService<Options extends object = { title: string }>()
     },
     host() {
       if (disposed) throw new Error('Modal service is disposed');
-      if (hosted) throw new Error('Modal service already has a live host');
+      if (hosted || releasing) throw new Error('Modal service already has a live host or is releasing it');
       hosted = true;
       let active = true;
-      return () => { if (!active) return; active = false; hosted = false; clear(); };
+      return () => {
+        if (!active) return;
+        active = false; releasing = true;
+        try { clear(); } finally { releasing = false; hosted = false; }
+      };
     },
     attach(id, controls) {
       const session = sessions.get(id);
@@ -147,8 +165,7 @@ export function createModalService<Options extends object = { title: string }>()
     dispose() {
       if (disposed) return;
       disposed = true;
-      clear();
-      store.destroy();
+      try { clear(); } finally { store.destroy(); }
     },
   };
 }

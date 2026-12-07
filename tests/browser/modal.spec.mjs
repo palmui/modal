@@ -159,3 +159,22 @@ test('host owns independent entries and resolves outstanding results on teardown
   await expect(page.locator('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => document.body.style.getPropertyValue('overflow-y'))).toBe('');
 });
+
+test('service disposal cleans every native entry even when one custom cleanup throws', async ({ page }) => {
+  await page.evaluate(() => {
+    window.host = window.mountModalHost(document.body);
+    window.cleanupErrors = [];
+    window.first = window.host.service.open({
+      title: 'Throws',
+      render() { return () => { throw new Error('custom cleanup'); }; },
+      onEvent(event) { if (event.type === 'error') window.cleanupErrors.push(String(event.error)); },
+    });
+    window.second = window.host.service.open({ title: 'Other' });
+  });
+  await expect(page.getByRole('dialog', { name: 'Other' })).toBeVisible();
+  await page.evaluate(() => window.host.service.dispose());
+  await expect(page.locator('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.getPropertyValue('overflow-y'))).toBe('');
+  expect(await page.evaluate(() => window.cleanupErrors)).toEqual(['Error: custom cleanup']);
+  expect(await page.evaluate(async () => [(await window.first.closed).reason, (await window.second.closed).reason])).toEqual(['dispose', 'dispose']);
+});

@@ -68,3 +68,56 @@ test('host content uses the same result-owning close path', async () => {
   assert.deepEqual(await handle.closed, { reason: 'programmatic', value: { id: 7 } });
   assert.equal(await service.close(handle.id, 9), true);
 });
+
+test('throwing observers cannot lose a handle, prevent settlement or retain a disposed store', async () => {
+  const errors = [];
+  const service = createModalService({ onError: error => errors.push(error) });
+  service.subscribe(() => { throw new Error('observer'); });
+  const first = service.open({ title: 'First' });
+  assert.equal(await first.close(1), true);
+  assert.deepEqual(await first.closed, { reason: 'programmatic', value: 1 });
+  const second = service.open({ title: 'Second' });
+  assert.doesNotThrow(() => service.dispose());
+  assert.equal((await second.closed).reason, 'dispose');
+  assert.equal(service.getSnapshot().length, 0);
+  assert.equal(errors.length, 4);
+  assert.throws(() => service.subscribe(() => {}), /destroyed/);
+});
+test('releasing a host rejects reentrant entries and does not strand results', async () => {
+  const service = createModalService();
+  const release = service.host();
+  const handle = service.open({ title: 'Existing' });
+  let blocked = false;
+  service.subscribe(() => {
+    if (!service.getSnapshot().length) {
+      assert.throws(() => service.open({ title: 'Late' }), /released/);
+      assert.throws(() => service.host(), /host/);
+      blocked = true;
+    }
+  });
+  release();
+  assert.equal(blocked, true);
+  assert.equal((await handle.closed).reason, 'dispose');
+  assert.equal(service.getSnapshot().length, 0);
+  const again = service.host(); again();
+});
+test('repeated vetoes do not retain settlement abort listeners', async () => {
+  const { getEventListeners } = await import('node:events');
+  const service = createModalService();
+  const release = service.host();
+  const handle = service.open({ title: 'Veto' });
+  let signal;
+  const add = AbortSignal.prototype.addEventListener;
+  AbortSignal.prototype.addEventListener = function (...args) {
+    if (args[0] === 'abort') signal = this;
+    return add.apply(this, args);
+  };
+  try {
+    service.attach(handle.id, { close: async () => false, focus() {} });
+    for (let i = 0; i < 30; i++) {
+      assert.equal(await handle.close(i), false);
+      assert.ok(signal);
+      assert.equal(getEventListeners(signal, 'abort').length, 0);
+    }
+  } finally { AbortSignal.prototype.addEventListener = add; release(); }
+});
