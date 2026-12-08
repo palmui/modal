@@ -161,3 +161,60 @@ test('cancellation remains successful with legacy hosts that settle close as pro
  assert.deepEqual(await handle.closed,{reason:'programmatic',value:undefined});
  service.dispose();
 });
+
+test('concurrent service close and cancel share the first reason and result', async () => {
+  for (const firstReason of ['programmatic', 'button']) {
+    const service = createModalService();
+    const handle = service.open({ title: 'Concurrent' });
+    let calls = [], approve;
+    const gate = new Promise(resolve => { approve = resolve; });
+    service.attach(handle.id, {
+      close: () => { calls.push('programmatic'); return gate; },
+      requestClose: reason => { calls.push(reason); return gate; },
+      focus() {}
+    });
+    const first = firstReason === 'button' ? service.cancel(handle.id) : handle.close('first');
+    const requests = Array.from({length: 100}, (_, i) => i % 2 ? service.cancel(handle.id) : handle.close('late'));
+    assert.ok(requests.every(request => request === first));
+    await Promise.resolve();
+    assert.deepEqual(calls, [firstReason]);
+    approve(true);
+    assert.equal(await first, true);
+    assert.equal(await handle.close('after acceptance'), true);
+    assert.equal(await service.cancel(handle.id), true);
+    assert.deepEqual(calls, [firstReason]);
+    service.finish(handle.id, firstReason);
+    assert.deepEqual(await handle.closed, {reason:firstReason,value:firstReason === 'programmatic' ? 'first' : undefined});
+    service.dispose();
+  }
+});
+
+test('legacy host cancellation cannot acquire a later programmatic result', async () => {
+  const service = createModalService();
+  const handle = service.open({title:'Legacy cancel'});
+  service.attach(handle.id,{close:async()=>{service.finish(handle.id,'programmatic');return true;},focus(){}});
+  const first = service.cancel(handle.id);
+  assert.equal(handle.close('unowned value'), first);
+  assert.equal(await first,true);
+  assert.deepEqual(await handle.closed,{reason:'programmatic',value:undefined});
+  service.dispose();
+});
+
+test('veto releases a shared close intent and permits a different request', async () => {
+  const service = createModalService();
+  const handle = service.open({title:'Retry'});
+  let calls = [];
+  service.attach(handle.id,{
+    close:async()=>{calls.push('programmatic');return true;},
+    requestClose:async reason=>{calls.push(reason);return false;},
+    focus(){}
+  });
+  const first=service.cancel(handle.id);
+  assert.equal(handle.close('obsolete'),first);
+  assert.equal(await first,false);
+  assert.equal(await handle.close('accepted'),true);
+  service.finish(handle.id,'programmatic');
+  assert.deepEqual(calls,['button','programmatic']);
+  assert.deepEqual(await handle.closed,{reason:'programmatic',value:'accepted'});
+  service.dispose();
+});

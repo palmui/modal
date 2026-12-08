@@ -48,7 +48,7 @@ A controlled adapter uses `onOpenChange(next, context)`: return false to reject 
 
 ## Programmatic service
 
-`createModalService<Options>()` is an isolated headless registry with immutable entry snapshots. Its host calls `host()`, renders each entry, attaches `{close, requestClose, focus}` controls, and calls `finish(id, reason)` after the rendered exit. A handle has `closed`, `close(value?)`, `update(patch)`, and `focus()`. The first accepted close retains its result; veto allows retry; only programmatic completion returns a value. `closeAll` proceeds top-down, stopping at veto. One live host per service; host release settles pending results, and explicit disposal is terminal. Renderer-specific content is a generic payload; Vue components are not part of this package.
+`createModalService<Options>()` is an isolated headless registry with immutable entry snapshots. Its host calls `host()`, renders each entry, attaches `{close, requestClose, focus}` controls, and calls `finish(id, reason)` after the rendered exit. A handle has `closed`, `close(value?)`, `update(patch)`, and `focus()`. Concurrent close and cancel requests share the first pending intent and its result; veto allows retry. Only a programmatic completion of a programmatic request returns a value. `closeAll` proceeds top-down, stopping at veto. One live host per service; host release settles pending results, and explicit disposal is terminal. Renderer-specific content is a generic payload; Vue components are not part of this package.
 
 A Vanilla renderer is available as `mountModalHost(container, service?)`:
 

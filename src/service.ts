@@ -72,6 +72,47 @@ export function createModalService<Options extends object = { title: string }>(c
     }
     publish();
   }
+  function requestClose(id: string, reason: 'programmatic' | 'button', value?: unknown): Promise<boolean> {
+    const session = sessions.get(id);
+    if (!session || session.accepted) return Promise.resolve(true);
+    // Both public entry points share one intent. The first request owns the
+    // reason and result until acceptance or veto, even for custom hosts.
+    if (session.pending) return session.pending;
+    session.value = reason === 'programmatic' ? value : undefined;
+    const controls = session.controls;
+    if (!controls) {
+      finish(id, reason);
+      return Promise.resolve(true);
+    }
+    const legacy = reason === 'button' && !controls.requestClose;
+    const acceptedSettlement = () => signal.reason === reason || (legacy && signal.reason === 'programmatic');
+    const signal = session.settlement.signal;
+    let remove: Cleanup = () => {};
+    const settlement = new Promise<boolean>(resolve => {
+      if (signal.aborted) { resolve(acceptedSettlement()); return; }
+      const onAbort = () => resolve(acceptedSettlement());
+      signal.addEventListener('abort', onAbort, { once: true });
+      remove = () => signal.removeEventListener('abort', onAbort);
+    });
+    const attempt = Promise.resolve().then(() => {
+      if (sessions.get(id) !== session) return false;
+      return reason === 'button' && controls.requestClose ? controls.requestClose('button') : controls.close();
+    });
+    const pending = Promise.race([attempt, settlement])
+      .then(accepted => {
+        if (sessions.get(id) === session) {
+          session.accepted = accepted;
+          if (!accepted) session.value = undefined;
+        }
+        return accepted;
+      }, error => {
+        session.value = undefined;
+        throw error;
+      })
+      .finally(() => { remove(); if (session.pending === pending) session.pending = undefined; });
+    session.pending = pending;
+    return pending;
+  }
   function open<Value = void>(options: Options): ModalHandle<Value, Options> {
     if (disposed) throw new Error('Modal service is disposed');
     if (releasing) throw new Error('Modal service host is being released');
@@ -80,37 +121,7 @@ export function createModalService<Options extends object = { title: string }>(c
     const closed = new Promise<ModalResult<unknown>>(done => { resolve = done; });
     const handle: ModalHandle<unknown, Options> = {
       id, closed,
-      close(value) {
-        const session = sessions.get(id);
-        if (!session || session.accepted) return Promise.resolve(true);
-        if (session.pending) return session.pending;
-        session.value = value;
-        const controls = session.controls;
-        if (!controls) { finish(id, 'programmatic'); return Promise.resolve(true); }
-        const attempt = Promise.resolve().then(() => {
-          if (sessions.get(id) !== session) return false;
-          return controls.close();
-        });
-        const signal = session.settlement.signal;
-        let remove: Cleanup = () => {};
-        const settlement = new Promise<boolean>(resolve => {
-          if (signal.aborted) { resolve(signal.reason === 'programmatic'); return; }
-          const onAbort = () => resolve(signal.reason === 'programmatic');
-          signal.addEventListener('abort', onAbort, { once: true });
-          remove = () => signal.removeEventListener('abort', onAbort);
-        });
-        const pending = Promise.race([attempt, settlement])
-          .then(accepted => {
-            if (sessions.get(id) === session) {
-              session.accepted = accepted;
-              if (!accepted) session.value = undefined;
-            }
-            return accepted;
-          }, error => { session.value = undefined; throw error; })
-          .finally(() => { remove(); if (session.pending === pending) session.pending = undefined; });
-        session.pending = pending;
-        return pending;
-      },
+      close: value => requestClose(id, 'programmatic', value),
       update(patch) {
         const session = sessions.get(id);
         if (!session) return false;
@@ -153,32 +164,7 @@ export function createModalService<Options extends object = { title: string }>(c
       if (session) session.controls = controls;
     },
     close(id, value) { return sessions.get(id)?.handle.close(value) ?? Promise.resolve(true); },
-    cancel(id) {
-      const session = sessions.get(id);
-      if (!session) return Promise.resolve(true);
-      const controls = session.controls;
-      if (!controls) {
-        finish(id, 'button');
-        return Promise.resolve(true);
-      }
-      // A host may never settle its close request. A cancelled service entry
-      // must not retain an outstanding caller promise after host teardown.
-      const signal = session.settlement.signal;
-      // Legacy hosts without requestClose settle their close() as programmatic.
-      const accepted = () => signal.reason === 'button' || (!controls.requestClose && signal.reason === 'programmatic');
-      let remove: Cleanup = () => {};
-      const settlement = new Promise<boolean>(resolve => {
-        if (signal.aborted) { resolve(accepted()); return; }
-        const onAbort = () => resolve(accepted());
-        signal.addEventListener('abort', onAbort, { once: true });
-        remove = () => signal.removeEventListener('abort', onAbort);
-      });
-      const attempt = Promise.resolve().then(() => {
-        if (sessions.get(id) !== session) return false;
-        return controls.requestClose ? controls.requestClose('button') : controls.close();
-      });
-      return Promise.race([attempt, settlement]).finally(remove);
-    },
+    cancel: id => requestClose(id, 'button'),
     finish,
     dispose() {
       if (disposed) return;
