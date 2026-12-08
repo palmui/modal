@@ -150,3 +150,72 @@ test('closed request before surface attachment still settles lifecycle', async (
   assert.equal(controller.getSnapshot().phase, 'closed');
   assert.deepEqual(events.map(event => event.type), ['close', 'after-close']);
 });
+
+test('a cancellation listener may start a new guard without losing its pending state', async () => {
+  const wait = deferred();
+  let calls = 0, restarted;
+  const { controller, surface } = fixture({ initialOpen: true, beforeClose: ({signal}) => {
+    if (++calls === 1) {
+      signal.addEventListener('abort', () => { restarted = controller.close(); }, { once: true });
+      return new Promise(() => {});
+    }
+    return wait.promise;
+  } });
+  controller.attach(surface);
+  const old = controller.close();
+  await tick();
+  await controller.open();
+  assert.equal(await old, false);
+  assert.ok(restarted);
+  assert.equal(controller.getSnapshot().pending, true);
+  await tick();
+  assert.equal(calls, 2);
+  wait.resolve(true);
+  assert.equal(await restarted, true);
+  await tick();
+  assert.equal(controller.getSnapshot().phase, 'closed');
+  assert.equal(controller.getSnapshot().pending, false);
+  controller.destroy();
+});
+
+test('authoritative model replacement is visible to an abort listener requesting reopen', async () => {
+  let reopened;
+  const { controller, surface } = fixture({ initialOpen: true, beforeClose: ({signal}) => {
+    signal.addEventListener('abort', () => { reopened = controller.open(); }, { once: true });
+    return new Promise(() => {});
+  } });
+  controller.attach(surface);
+  const old = controller.close();
+  await tick();
+  controller.setOpen(false);
+  assert.equal(await old, false);
+  assert.equal(await reopened, true);
+  await tick();
+  assert.equal(controller.getSnapshot().phase, 'open');
+  controller.destroy();
+});
+
+test('forced close blocks recursive requests from synchronous abort listeners', async () => {
+  for (const reason of ['native', 'ancestor', 'dispose']) {
+    let calls = 0, retryClose, retryOpen;
+    const { controller, surface } = fixture({ initialOpen: true, beforeClose: ({signal}) => {
+      calls++;
+      signal.addEventListener('abort', () => {
+        retryClose = controller.close();
+        retryOpen = controller.open();
+        controller.setOpen(true);
+      }, { once: true });
+      return new Promise(() => {});
+    } });
+    controller.attach(surface);
+    const old = controller.close();
+    await tick();
+    controller.forceClose(reason);
+    assert.equal(await old, false);
+    assert.equal(await retryClose, false);
+    assert.equal(await retryOpen, false);
+    assert.equal(calls, 1);
+    assert.deepEqual(controller.getSnapshot(), {open:false,phase:'closed',pending:false});
+    controller.destroy();
+  }
+});

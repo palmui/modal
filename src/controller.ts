@@ -31,6 +31,7 @@ export function createModalController(initial: ModalOptions = {}): ModalControll
   let closeReason: ModalCloseReason | undefined;
   let forced: ModalForcedReason | undefined;
   let detachPending = false, destroyPending = false, destroyed = false, running = false, dirty = false;
+  let intentRevision = 0, forcing = false;
 
   function emit(event: ModalEvent) {
     try { options.onEvent?.(event); }
@@ -46,11 +47,20 @@ export function createModalController(initial: ModalOptions = {}): ModalControll
     if (previous.open === next.open && previous.phase === next.phase && previous.pending === next.pending) return;
     try { store.setSnapshot(next); } catch (error) { report(error); }
   }
-  function cancelIntent() {
+  function detachIntent() {
     const current = intent;
     intent = undefined;
-    current?.abort.abort();
+    intentRevision++;
+    return current;
+  }
+  function cancelIntent() {
+    const current = detachIntent();
+    const revision = intentRevision;
+    // Publish before notifying external abort listeners. They may request
+    // another transition synchronously and own the next pending state.
     publish({ pending: false });
+    current?.abort.abort();
+    return revision;
   }
   function cancelMotion() { const current = motion; motion = undefined; current?.abort(); }
 
@@ -144,27 +154,40 @@ export function createModalController(initial: ModalOptions = {}): ModalControll
     } finally { running = false; }
   }
   function setOpen(open: boolean, reason: ModalCloseReason = 'model') {
-    if (destroyed || destroyPending || store.getSnapshot().open === open) return;
-    if (intent?.approving && intent.target === open) reason = intent.reason;
-    else cancelIntent();
+    if (destroyed || destroyPending || forcing || store.getSnapshot().open === open) return;
+    const approving = intent?.approving && intent.target === open;
+    const cancelled = approving ? undefined : detachIntent();
+    if (approving && intent) reason = intent.reason;
     if (open) closeReason = undefined;
     else closeReason = reason;
-    publish({ open });
+    // Commit the authoritative model before invoking obsolete abort handlers.
+    // A subsequently requested transition sees this model and is not lost.
+    publish(approving ? { open } : { open, pending: false });
+    cancelled?.abort.abort();
     reconcile();
   }
   function forceClose(reason: ModalForcedReason) {
     if (destroyed) return;
-    cancelIntent();
-    const state = store.getSnapshot();
-    if (!state.open && state.phase === 'closed' && closeReason === undefined) { reconcile(); return; }
-    cancelMotion();
-    closeReason = reason;
-    forced = reason;
-    publish({ open: false });
+    // Block new guarded requests during forced invalidation, including abort
+    // listeners. Disposal must settle every existing request even if a guard
+    // attempts to reopen or request another close from its cancellation.
+    const previousForcing = forcing;
+    forcing = true;
+    try {
+      const current = detachIntent();
+      const state = store.getSnapshot();
+      if (state.open || state.phase !== 'closed' || closeReason !== undefined) {
+        closeReason = reason;
+        forced = reason;
+        publish({ open: false, pending: false });
+        cancelMotion();
+      } else publish({ pending: false });
+      current?.abort.abort();
+    } finally { forcing = previousForcing; }
     reconcile();
   }
   function request(target: boolean, reason: ModalRequestReason): Promise<boolean> {
-    if (destroyed || destroyPending) return Promise.resolve(false);
+    if (destroyed || destroyPending || forcing) return Promise.resolve(false);
     if (intent?.target === target) return intent.promise;
     if (target === store.getSnapshot().open) { cancelIntent(); return Promise.resolve(true); }
     if (!target && ((reason !== 'programmatic' && options.persistent)
@@ -173,7 +196,9 @@ export function createModalController(initial: ModalOptions = {}): ModalControll
       emit({ type: 'close-prevented', reason });
       return Promise.resolve(false);
     }
-    cancelIntent();
+    const revision = cancelIntent();
+    if (destroyed || destroyPending || forcing || revision !== intentRevision) return Promise.resolve(false);
+    if (target === store.getSnapshot().open) return Promise.resolve(true);
     const abort = new AbortController();
     const current: Intent = { target, reason, abort, approving: false, promise: Promise.resolve(false) };
     current.promise = Promise.resolve().then(async () => {
