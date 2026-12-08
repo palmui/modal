@@ -178,3 +178,26 @@ test('service disposal cleans every native entry even when one custom cleanup th
   expect(await page.evaluate(() => window.cleanupErrors)).toEqual(['Error: custom cleanup']);
   expect(await page.evaluate(async () => [(await window.first.closed).reason, (await window.second.closed).reason])).toEqual(['dispose', 'dispose']);
 });
+
+test('native service footer is separate from scrollable content and releases its renderer on update and close', async ({page}) => {
+  await page.evaluate(() => {
+    window.host=window.mountModalHost(document.body);
+    window.footerCleanups=0;
+    window.handle=window.host.service.open({title:'With footer',render(content){const field=document.createElement('input');field.setAttribute('aria-label','Name');content.append(field);},renderFooter(footer,context){
+      const action=document.createElement('button');action.textContent='Confirm';action.onclick=()=>context.close('ok');footer.append(action);
+      return ()=>{window.footerCleanups++;};
+    }});
+  });
+  const dialog=page.getByRole('dialog',{name:'With footer'});
+  await expect(dialog.locator('.palm-ui-dialog__panel > .palm-ui-dialog__footer')).toBeVisible();
+  await expect(dialog.locator('.palm-ui-dialog__body button')).toHaveCount(0);
+  await expect(dialog.locator('.palm-ui-dialog__close svg')).toHaveCount(1);
+  await page.evaluate(()=>window.handle.update({renderFooter:undefined}));
+  await expect(dialog.locator('footer')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.footerCleanups)).toBe(1);
+  await page.evaluate(()=>window.handle.update({renderFooter(footer,context){const button=document.createElement('button');button.textContent='Confirm';button.onclick=()=>context.close('ok');footer.append(button);return()=>{window.footerCleanups++;};}}));
+  await dialog.getByRole('button',{name:'Confirm'}).click();
+  expect(await page.evaluate(()=>window.handle.closed)).toEqual({reason:'programmatic',value:'ok'});
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>window.footerCleanups)).toBe(2);
+});

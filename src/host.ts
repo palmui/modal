@@ -13,6 +13,8 @@ export interface NativeModalOptions extends Omit<ModalOptions, 'initialOpen' | '
   description?: string | undefined;
   content?: string | undefined;
   render?: ((container: HTMLElement, context: NativeModalContentContext) => void | Cleanup) | undefined;
+  /** Actions rendered outside the scrollable body. Cleanup follows the entry lifecycle. */
+  renderFooter?: ((container: HTMLElement, context: NativeModalContentContext) => void | Cleanup) | undefined;
   compact?: boolean | undefined;
   width?: string | undefined;
   side?: DrawerSide | undefined;
@@ -52,16 +54,23 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
     const header = element('header', 'palm-ui-dialog__header');
     const title = element('h2', 'palm-ui-dialog__title');
     const close = element('button', 'palm-ui-dialog__close');
-    close.type = 'button'; close.dataset.modalClose = ''; close.textContent = '×';
+    close.type = 'button'; close.dataset.modalClose = '';
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [key, value] of Object.entries({ width:'18', height:'18', viewBox:'0 0 24 24', fill:'none', stroke:'currentColor', 'stroke-width':'2', 'stroke-linecap':'round', 'aria-hidden':'true' })) icon.setAttribute(key, value);
+    const path = document.createElementNS(icon.namespaceURI, 'path');
+    path.setAttribute('d', 'm6 6 12 12M18 6 6 18'); icon.append(path); close.append(icon);
     const body = element('div', 'palm-ui-dialog__body');
     const description = element('p', 'palm-ui-dialog__description');
     const content = element('div', 'palm-ui-dialog__content');
+    const footer = element('footer', 'palm-ui-dialog__footer');
     description.id = descriptionId(document);
     header.append(title, close); body.append(description, content); panel.append(header, body); dialog.append(panel);
     container.append(dialog);
     let binding: DialogBinding | undefined;
     let cleanup: Cleanup | undefined;
     let lastRender: NativeModalOptions['render'];
+    let lastFooter: NativeModalOptions['renderFooter'];
+    let footerCleanup: Cleanup | undefined;
     let lastContent: string | undefined;
     let initialized = false, destroyed = false;
     const context: NativeModalContentContext = {
@@ -96,6 +105,16 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
         if (lastRender) cleanup = lastRender(content, context) ?? undefined;
         else content.textContent = options.content ?? '';
       }
+      if (lastFooter !== options.renderFooter) {
+        const previous = footerCleanup; footerCleanup = undefined;
+        previous?.();
+        footer.replaceChildren();
+        lastFooter = options.renderFooter;
+        if (lastFooter) {
+          if (!footer.isConnected) panel.append(footer);
+          footerCleanup = lastFooter(footer, context) ?? undefined;
+        } else footer.remove();
+      }
       binding?.update({ ...options, onEvent: notify });
     }
     function destroy() {
@@ -104,7 +123,10 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
       service.attach(id, undefined);
       try { binding?.destroy(); } finally {
         const previous = cleanup; cleanup = undefined;
-        try { previous?.(); } finally { dialog.remove(); }
+        try { previous?.(); } finally {
+          const previousFooter = footerCleanup; footerCleanup = undefined;
+          try { previousFooter?.(); } finally { dialog.remove(); }
+        }
       }
     }
     try {

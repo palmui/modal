@@ -65,3 +65,7 @@ Text `content`, title and description are escaped. A custom `render` callback ma
 ## Development
 
 `npm test` runs controller/service contract tests. `npm run test:browser` runs Chromium tests using Playwright after building. CI installs pinned tarballs of the independent core and tokens packages before npm publication. See third-party notices for retained MIT attribution.
+
+### Native dialog footer
+
+`NativeModalOptions.renderFooter(footer, context)` mounts actions in the dedicated, non-scrolling footer. It receives the same close/cancel context as `render` and may return an independent cleanup callback. Omit it for a dialog without a footer; updating it to `undefined` removes the footer.
