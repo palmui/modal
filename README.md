@@ -1,8 +1,17 @@
 # Palm UI Modal
 
-Framework-independent native dialog/drawer controller. The headless state machine has no Vue, React or DOM dependency; the browser binding owns native top-layer presentation, pointer and Escape handling, focus trapping and scroll locks. Both use the same controller.
+Native dialogs, drawers and programmatic modal services with guarded dismissal, focus management and scroll locking. Use the headless controller without a DOM, or attach a browser binding. No framework runtime is required.
 
-## Vanilla usage
+## Setup
+
+Source-package documentation for 0.1.0; registry availability is not assumed. Obtain compatible source-built archives of core, tokens, modal; the [gallery bootstrap](https://github.com/palmui/palmui.github.io/blob/main/scripts/bootstrap.mjs) records a pinned dependency set and packaging order. Install the matching archives in the consumer application. For styled DOM controls, import:
+
+```ts
+import '@palmui/tokens/palm.css';
+import '@palmui/modal/styles.css';
+```
+
+## Usage
 
 ```html
 <dialog class="palm-ui-dialog" aria-label="Settings">
@@ -21,15 +30,13 @@ import '@palmui/tokens/palm.css';
 import '@palmui/modal/styles.css';
 import { mountDialog } from '@palmui/modal';
 
-const binding = mountDialog(document.querySelector('dialog')!, {
-  beforeClose: ({ signal, reason }) => confirmUnsavedChanges(signal, reason),
-});
+const binding = mountDialog(document.querySelector<HTMLDialogElement>('dialog')!);
 await binding.controller.open();
 // On teardown:
 binding.destroy();
 ```
 
-Drawer uses the identical lifecycle with `palm-ui-dialog--drawer` and `data-side="right|left|top|bottom"`. The consumer owns markup, accessible naming and content; the binding never replaces children or uses innerHTML. A panel must belong to its own dialog. Do not mix direct native open/show calls with the controller; external native close is reconciled. The modal remains in the same DOM tree to inherit theme scopes.
+Drawer uses the identical lifecycle with `palm-ui-dialog--drawer` and `data-side="right|left|top|bottom"`. Provide an accessible name and your own content. A panel must belong to its own dialog. Do not mix direct native open/show calls with the controller; external native close is reconciled. The modal remains in the same DOM tree to inherit theme scopes.
 
 ## Headless contracts
 
@@ -60,12 +67,14 @@ const result = await handle.closed;
 host.destroy();
 ```
 
-Text `content`, title and description are escaped. A custom `render` callback may return a cleanup function; replacing the renderer or destroying the entry invokes it. Updates to unrelated options do not recreate the content. The service `close(id, value)` is the renderer-facing equivalent of the handle command. The package is not yet published to npm.
+Text `content`, title and description are escaped. A custom `render` callback may return a cleanup function; replacing the renderer or destroying the entry invokes it. Updates to unrelated options do not recreate the content. The service `close(id, value)` is the renderer-facing equivalent of the handle command. 
 
-## Development
-
-`npm test` runs controller/service contract tests. `npm run test:browser` runs Chromium tests using Playwright after building. CI installs pinned tarballs of the independent core and tokens packages before npm publication. See third-party notices for retained MIT attribution.
-
-### Native dialog footer
+### Dialog footer
 
 `NativeModalOptions.renderFooter(footer, context)` mounts actions in the dedicated, non-scrolling footer. It receives the same close/cancel context as `render` and may return an independent cleanup callback. Omit it for a dialog without a footer; updating it to `undefined` removes the footer.
+
+## Component guides
+
+[modal](https://github.com/palmui/palmui.github.io/blob/main/docs/components/modal.md) · [drawer](https://github.com/palmui/palmui.github.io/blob/main/docs/components/drawer.md). [Vue adapter](https://github.com/palmui/vue/tree/main/packages/modal). The gallery uses pinned dependencies; its examples are not a complete reference for every source revision.
+
+MIT — [license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md).
