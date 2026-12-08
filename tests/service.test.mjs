@@ -121,3 +121,35 @@ test('repeated vetoes do not retain settlement abort listeners', async () => {
     }
   } finally { AbortSignal.prototype.addEventListener = add; release(); }
 });
+
+test('host cancellation settles when the host is released even if its guard never resolves', async () => {
+  for (const useRequestClose of [true,false]) {
+    const service = createModalService();
+    const release = service.host();
+    const handle = service.open({ title: 'Pending cancellation' });
+    let called=0,reject;
+    const pending = new Promise((_,fail)=>{reject=fail;});
+    const controls = { close:()=>{called++;return pending;},focus(){} };
+    if(useRequestClose) controls.requestClose = reason=>{assert.equal(reason,'button');called++;return pending;};
+    service.attach(handle.id,controls);
+    const cancellation=service.cancel(handle.id);
+    await Promise.resolve();
+    assert.equal(called,1);
+    release();
+    assert.equal(await cancellation,false);
+    assert.deepEqual(await handle.closed,{reason:'dispose',value:undefined});
+    reject(new Error('late host rejection'));
+    await new Promise(resolve=>setImmediate(resolve));
+    service.dispose();
+  }
+});
+test('button settlement completes an outstanding cancellation successfully', async () => {
+ const service=createModalService(),handle=service.open({title:'Cancel'});
+ service.attach(handle.id,{close:()=>new Promise(()=>{}),requestClose:()=>new Promise(()=>{}),focus(){}});
+ const cancellation=service.cancel(handle.id);
+ await Promise.resolve();
+ service.finish(handle.id,'button');
+ assert.equal(await cancellation,true);
+ assert.deepEqual(await handle.closed,{reason:'button',value:undefined});
+ service.dispose();
+});

@@ -156,10 +156,26 @@ export function createModalService<Options extends object = { title: string }>(c
     cancel(id) {
       const session = sessions.get(id);
       if (!session) return Promise.resolve(true);
-      if (session.controls?.requestClose) return session.controls.requestClose('button');
-      if (session.controls) return session.controls.close();
-      finish(id, 'button');
-      return Promise.resolve(true);
+      const controls = session.controls;
+      if (!controls) {
+        finish(id, 'button');
+        return Promise.resolve(true);
+      }
+      // A host may never settle its close request. A cancelled service entry
+      // must not retain an outstanding caller promise after host teardown.
+      const signal = session.settlement.signal;
+      let remove: Cleanup = () => {};
+      const settlement = new Promise<boolean>(resolve => {
+        if (signal.aborted) { resolve(signal.reason === 'button'); return; }
+        const onAbort = () => resolve(signal.reason === 'button');
+        signal.addEventListener('abort', onAbort, { once: true });
+        remove = () => signal.removeEventListener('abort', onAbort);
+      });
+      const attempt = Promise.resolve().then(() => {
+        if (sessions.get(id) !== session) return false;
+        return controls.requestClose ? controls.requestClose('button') : controls.close();
+      });
+      return Promise.race([attempt, settlement]).finally(remove);
     },
     finish,
     dispose() {
