@@ -1,5 +1,6 @@
 import { acquireScrollLock, createCleanupScope, type Cleanup } from '@palmui/core';
 import { createFocusTrap, type FocusTrap } from 'focus-trap';
+import { tabbable } from 'tabbable';
 import { createModalController } from './controller.js';
 import type { ModalController, ModalOptions } from './contracts.js';
 
@@ -41,6 +42,23 @@ function registry(document: Document): Registry {
 function asHtml(element: Element | null): HTMLElement | null {
   const view = element?.ownerDocument.defaultView;
   return view && element instanceof view.HTMLElement ? element : null;
+}
+function treeActive(element: Element): Element | null {
+  const tree = element.getRootNode() as Document | ShadowRoot;
+  let active = tree.activeElement ?? null;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
+}
+function composedParent(element: Element): Element | null {
+  return element.assignedSlot ?? element.parentElement ?? ((element.getRootNode() as ShadowRoot).host ?? null);
+}
+function composedContains(container: Element, element: Element | null): boolean {
+  for (let current = element; current; current = composedParent(current)) if (current === container) return true;
+  return false;
+}
+function enclosingDialog(element: Element | null): HTMLDialogElement | null {
+  for (let current = element; current; current = composedParent(current)) if (current.localName === 'dialog') return current as HTMLDialogElement;
+  return null;
 }
 function available(element: HTMLElement): boolean {
   const view = element.ownerDocument.defaultView;
@@ -108,9 +126,12 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
   }
   function activate() {
     if (!active || !top() || !dialog.open) return;
-    const current = asHtml(document.activeElement);
-    const keep = focused && current && panel!.contains(current) && available(current) && current.closest('dialog') === dialog;
-    if (options.focusTrap === false) {
+    const current = asHtml(treeActive(dialog));
+    const keep = focused && current && composedContains(panel!, current) && available(current) && enclosingDialog(current) === dialog;
+    // Native showModal makes the rest of the document inert. In a shadow tree
+    // document-level focus-trap listeners cannot reliably see closed-root events.
+    // Cycle local tabbables in the dialog's own key listener instead.
+    if (options.focusTrap === false || 'host' in dialog.getRootNode()) {
       if (!keep) focus();
       focused = true;
       return;
@@ -127,7 +148,7 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
   }
   const layer: Layer = { dialog, controller, isActive: () => active, deactivate, activate, focus };
   function children() {
-    return [...group.bindings].filter(candidate => candidate !== layer && dialog.contains(candidate.dialog));
+    return [...group.bindings].filter(candidate => candidate !== layer && composedContains(dialog, candidate.dialog));
   }
   function closeChildren() {
     const descendants = new Set(children());
@@ -142,7 +163,7 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
   }
   function canPresent() {
     if (disposed || !dialog.isConnected || !panel!.isConnected) return false;
-    for (let ancestor = dialog.parentElement?.closest('dialog'); ancestor; ancestor = ancestor.parentElement?.closest('dialog')) {
+    for (let ancestor = enclosingDialog(composedParent(dialog)); ancestor; ancestor = enclosingDialog(composedParent(ancestor))) {
       if (!(ancestor as HTMLDialogElement).open) return false;
       const owner = [...group.bindings].find(binding => binding.dialog === ancestor);
       if (owner && (!owner.isActive() || !owner.controller.getSnapshot().open)) return false;
@@ -155,7 +176,7 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
     if (!active && !dialog.open) return;
     const wasTop = top();
     const previousTop = group.stack.at(-1);
-    const previousFocus = asHtml(document.activeElement);
+    const previousFocus = asHtml(treeActive(previousTop?.dialog ?? dialog));
     const savedOpener = opener;
     opener = null;
     const failures: unknown[] = [];
@@ -170,22 +191,22 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
     const next = group.stack.at(-1);
     if (wasTop) {
       attempt(() => next?.activate());
-      if (restoreFocus && savedOpener && available(savedOpener) && (!next || next.dialog.contains(savedOpener))) {
-        attempt(() => savedOpener.focus({ preventScroll: true }));
-      } else if (next && !next.dialog.contains(document.activeElement)) {
+      if (restoreFocus && savedOpener && available(savedOpener) && (!next || composedContains(next.dialog, savedOpener))) {
+        if (treeActive(savedOpener) !== savedOpener) attempt(() => savedOpener.focus({ preventScroll: true }));
+      } else if (next && !composedContains(next.dialog, treeActive(next.dialog))) {
         attempt(() => next.focus());
-      } else if (!restoreFocus && !next && savedOpener === document.activeElement) {
+      } else if (!restoreFocus && !next && savedOpener && savedOpener === treeActive(savedOpener)) {
         attempt(() => savedOpener?.blur());
       }
-    } else if (next && next === previousTop && !next.dialog.contains(document.activeElement)) {
-      if (previousFocus && available(previousFocus) && next.dialog.contains(previousFocus)) attempt(() => previousFocus.focus({ preventScroll: true }));
+    } else if (next && next === previousTop && !composedContains(next.dialog, treeActive(next.dialog))) {
+      if (previousFocus && available(previousFocus) && composedContains(next.dialog, previousFocus)) attempt(() => previousFocus.focus({ preventScroll: true }));
       else attempt(() => next.focus());
     }
     if (failures.length) throw new AggregateError(failures, 'Dialog presentation cleanup failed');
   }
   function show() {
     if (active) return;
-    opener = asHtml(document.activeElement);
+    opener = asHtml(treeActive(dialog) ?? document.activeElement);
     const previous = group.stack.at(-1);
     try {
       previous?.deactivate();
@@ -221,6 +242,21 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
     scope.add(setAttribute(dialog, 'data-state', 'closed'));
     scope.add(setAttribute(panel, 'aria-busy', 'false'));
     on('keydown', event => {
+      if (top() && active && dialog.open && event.key === 'Tab' && !event.defaultPrevented && !event.isComposing &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && options.focusTrap !== false && 'host' in dialog.getRootNode()) {
+        const items = tabbable(panel!, { getShadowRoot: true }).filter(item => enclosingDialog(item) === dialog);
+        const current = treeActive(dialog);
+        const index = items.findIndex(item => item === current);
+        let target = index >= 0 ? items[(index + (event.shiftKey ? -1 : 1) + items.length) % items.length] : undefined;
+        if (index < 0 && current) {
+          const direction = event.shiftKey ? view.Node.DOCUMENT_POSITION_PRECEDING : view.Node.DOCUMENT_POSITION_FOLLOWING;
+          const ordered = event.shiftKey ? [...items].reverse() : items;
+          target = ordered.find(item => item.getRootNode() === current.getRootNode() && Boolean(current.compareDocumentPosition(item) & direction));
+        }
+        event.preventDefault();
+        (target ?? (event.shiftKey ? items.at(-1) : items[0]) ?? panel!).focus({ preventScroll: true });
+        return;
+      }
       if (!top() || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
       void controller.requestClose('escape');

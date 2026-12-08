@@ -225,3 +225,32 @@ test('reentrant host destruction during footer replacement releases the new foot
   });
   expect(result).toEqual({result:{reason:'dispose',value:undefined},cleanup:['old footer','body','new footer'],remaining:0,locked:''});
 });
+
+for (const mode of ['open','closed']) {
+  test('modal cycles local focus and restores the opener in '+mode+' nested shadow roots', async ({page}) => {
+    await page.evaluate(async mode => {
+      const outer=document.createElement('div');document.body.prepend(outer);
+      const inner=document.createElement('div');outer.attachShadow({mode:'closed'}).append(inner);
+      const root=inner.attachShadow({mode}),opener=document.createElement('button');
+      opener.textContent='Shadow opener';root.append(opener);opener.focus();
+      const a=window.create({},root);await a.controller.open();
+      window.shadowModal={outer,root,opener,a};
+    },mode);
+    const focus=()=>page.evaluate(()=>{
+      const {root,opener,a}=window.shadowModal;
+      return root.activeElement===a.input?'input':root.activeElement===a.end?'last':root.activeElement===a.close?'close':root.activeElement===opener?'opener':'other';
+    });
+    try {
+      expect(await focus()).toBe('input');
+      await page.keyboard.press('Tab');expect(await focus()).toBe('last');
+      await page.keyboard.press('Tab');expect(await focus()).toBe('close');
+      await page.keyboard.press('Shift+Tab');expect(await focus()).toBe('last');
+      await page.keyboard.press('Escape');
+      await expect.poll(focus).toBe('opener');
+      await page.evaluate(async()=>{const {a}=window.shadowModal;await a.controller.open();a.end.focus();a.binding.update({focusTrap:false});});
+      expect(await focus()).toBe('last');
+      await page.evaluate(async()=>{const {a}=window.shadowModal;await a.controller.close();});
+      expect(await focus()).toBe('opener');
+    } finally {await page.evaluate(()=>{const {a,outer}=window.shadowModal;a.binding.destroy();outer.remove();});}
+  });
+}
