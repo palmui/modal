@@ -153,3 +153,11 @@ test('button settlement completes an outstanding cancellation successfully', asy
  assert.deepEqual(await handle.closed,{reason:'button',value:undefined});
  service.dispose();
 });
+
+test('cancellation remains successful with legacy hosts that settle close as programmatic', async () => {
+ const service=createModalService(),handle=service.open({title:'Legacy'});
+ service.attach(handle.id,{close:async()=>{service.finish(handle.id,'programmatic');return true;},focus(){}});
+ assert.equal(await service.cancel(handle.id),true);
+ assert.deepEqual(await handle.closed,{reason:'programmatic',value:undefined});
+ service.dispose();
+});

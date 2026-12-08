@@ -164,10 +164,12 @@ export function createModalService<Options extends object = { title: string }>(c
       // A host may never settle its close request. A cancelled service entry
       // must not retain an outstanding caller promise after host teardown.
       const signal = session.settlement.signal;
+      // Legacy hosts without requestClose settle their close() as programmatic.
+      const accepted = () => signal.reason === 'button' || (!controls.requestClose && signal.reason === 'programmatic');
       let remove: Cleanup = () => {};
       const settlement = new Promise<boolean>(resolve => {
-        if (signal.aborted) { resolve(signal.reason === 'button'); return; }
-        const onAbort = () => resolve(signal.reason === 'button');
+        if (signal.aborted) { resolve(accepted()); return; }
+        const onAbort = () => resolve(accepted());
         signal.addEventListener('abort', onAbort, { once: true });
         remove = () => signal.removeEventListener('abort', onAbort);
       });
