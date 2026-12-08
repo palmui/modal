@@ -254,3 +254,46 @@ for (const mode of ['open','closed']) {
     } finally {await page.evaluate(()=>{const {a,outer}=window.shadowModal;a.binding.destroy();outer.remove();});}
   });
 }
+
+for (const mode of ['open','closed']) {
+ test('nested dialogs across shadow boundaries return to the parent opener and close descendants in '+mode+' roots',async({page})=>{
+  const result=await page.evaluate(async mode=>{
+   const outer=document.createElement('div');document.body.prepend(outer);
+   const tree=outer.attachShadow({mode}),opener=document.createElement('button');opener.textContent='Open';tree.append(opener);opener.focus();
+   const a=window.create({},tree);
+   const inner=document.createElement('div');a.panel.append(inner);
+   const childTree=inner.attachShadow({mode:'closed'}),childOpener=document.createElement('button');childOpener.textContent='Child';childTree.append(childOpener);
+   const b=window.create({},childTree);
+   try{
+    await a.controller.open();childOpener.focus();
+    await b.controller.open();
+    const childFocused=childTree.activeElement===b.input;
+    await b.controller.close();
+    const parentRestored=a.dialog.open&&!b.dialog.open&&childTree.activeElement===childOpener;
+    const locked=document.body.style.overflowY==='hidden';
+    await b.controller.open();await a.controller.close();
+    const closed=!a.dialog.open&&!b.dialog.open&&b.events.at(-1)?.reason==='ancestor';
+    const restored=tree.activeElement===opener;
+    return {childFocused,parentRestored,locked,closed,restored,unlocked:document.body.style.overflowY===''};
+   } finally {b.binding.destroy();a.binding.destroy();outer.remove();}
+  },mode);
+  expect(result).toEqual({childFocused:true,parentRestored:true,locked:true,closed:true,restored:true,unlocked:true});
+ });
+}
+
+test('dialog accepts composed initial focus and close action inside an open shadow descendant',async({page})=>{
+ const result=await page.evaluate(async()=>{
+  const a=window.create();a.binding.destroy();
+  const host=document.createElement('div');a.panel.append(host);
+  const root=host.attachShadow({mode:'open'}),button=document.createElement('button');
+  button.textContent='Close from nested root';button.dataset.modalClose='';root.append(button);
+  const {mountDialog}=await import('/dist/index.js');
+  const binding=mountDialog(a.dialog,{initialFocus:()=>button,focusTrap:false});
+  try {
+   await binding.controller.open();const focused=root.activeElement===button;
+   button.click();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   return {focused,closed:!a.dialog.open};
+  }finally{binding.destroy();a.dialog.remove();}
+ });
+ expect(result).toEqual({focused:true,closed:true});
+});

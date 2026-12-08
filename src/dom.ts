@@ -43,11 +43,13 @@ function asHtml(element: Element | null): HTMLElement | null {
   const view = element?.ownerDocument.defaultView;
   return view && element instanceof view.HTMLElement ? element : null;
 }
-function treeActive(element: Element): Element | null {
-  const tree = element.getRootNode() as Document | ShadowRoot;
+function deepActive(tree: Document | ShadowRoot): Element | null {
   let active = tree.activeElement ?? null;
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   return active;
+}
+function treeActive(element: Element): Element | null {
+  return deepActive(element.getRootNode() as Document | ShadowRoot);
 }
 function composedParent(element: Element): Element | null {
   return element.assignedSlot ?? element.parentElement ?? ((element.getRootNode() as ShadowRoot).host ?? null);
@@ -74,7 +76,7 @@ function initialTarget(panel: HTMLElement, initial?: ModalInitialFocus): HTMLEle
     else target = [...panel.querySelectorAll<HTMLElement>('[autofocus]')].find(el => available(el) && el.closest('dialog') === panel.closest('dialog')) ??
       [...panel.querySelectorAll<HTMLElement>('input:not([type="hidden"]), select, textarea, [contenteditable="true"]')].find(el => available(el) && el.closest('dialog') === panel.closest('dialog'));
   } catch { /* An invalid selector/resolver falls back to the panel. */ }
-  return target && panel.contains(target) && available(target) && target.closest('dialog') === panel.closest('dialog') ? target : panel;
+  return target && composedContains(panel, target) && available(target) && enclosingDialog(target) === enclosingDialog(panel) ? target : panel;
 }
 function setAttribute(element: Element, name: string, value: string): Cleanup {
   const before = element.getAttribute(name);
@@ -206,7 +208,7 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
   }
   function show() {
     if (active) return;
-    opener = asHtml(treeActive(dialog) ?? document.activeElement);
+    opener = asHtml(treeActive(dialog) ?? deepActive(document));
     const previous = group.stack.at(-1);
     try {
       previous?.deactivate();
@@ -273,9 +275,9 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
     });
     on('pointercancel', () => { pointer = undefined; });
     on('click', event => {
-      if (!top() || event.defaultPrevented || !(event.target instanceof view.Element)) return;
-      const target = event.target.closest('[data-modal-close]');
-      if (target && panel.contains(target) && target.closest('dialog') === dialog && !target.matches(':disabled, [aria-disabled="true"]')) {
+      if (!top() || event.defaultPrevented) return;
+      const target = event.composedPath().find((node): node is Element => node instanceof view.Element && node.matches('[data-modal-close]'));
+      if (target && composedContains(panel, target) && enclosingDialog(target) === dialog && !target.matches(':disabled, [aria-disabled="true"]')) {
         event.preventDefault();
         void controller.requestClose('button');
       }
