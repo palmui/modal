@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@palmui/core": "^0.1.0",
-    "focus-trap": "^8.2.5"
+    "focus-trap": "^8.2.6"
   },
   "peerDependencies": {
     "@palmui/tokens": "^0.1.0"
