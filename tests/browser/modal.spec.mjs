@@ -201,3 +201,27 @@ test('native service footer is separate from scrollable content and releases its
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(()=>window.footerCleanups)).toBe(2);
 });
+
+test('host destruction during initial rendering releases the unregistered entry and late cleanup', async ({page}) => {
+  const result=await page.evaluate(async()=>{
+    const host=window.mountModalHost(document.body);
+    let contentCleanups=0,footerCalls=0;
+    const handle=host.service.open({title:'Self disposing',render(content){
+      content.append('Owned text');host.destroy();
+      return ()=>{contentCleanups++};
+    },renderFooter(){footerCalls++}});
+    return {result:await handle.closed,contentCleanups,footerCalls,remaining:document.querySelectorAll('dialog').length,locked:document.body.style.overflowY};
+  });
+  expect(result).toEqual({result:{reason:'dispose',value:undefined},contentCleanups:1,footerCalls:0,remaining:0,locked:''});
+});
+test('reentrant host destruction during footer replacement releases the new footer exactly once',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const host=window.mountModalHost(document.body);
+    const cleanup=[];
+    const handle=host.service.open({title:'Edit',render(){return ()=>cleanup.push('body')},renderFooter(){return ()=>cleanup.push('old footer')}});
+    handle.update({renderFooter(){host.destroy();return ()=>cleanup.push('new footer')}});
+    host.destroy();
+    return {result:await handle.closed,cleanup,remaining:document.querySelectorAll('dialog').length,locked:document.body.style.overflowY};
+  });
+  expect(result).toEqual({result:{reason:'dispose',value:undefined},cleanup:['old footer','body','new footer'],remaining:0,locked:''});
+});

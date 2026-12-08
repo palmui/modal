@@ -81,7 +81,9 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
       try { options.onEvent?.(event); }
       finally { if (event.type === 'after-close') service.finish(id, event.reason); }
     }
+    const live = () => !disposed && !destroyed && service.getSnapshot().some(item => item.id === id);
     function apply(next: ModalEntry<NativeModalOptions>) {
+      if (!live()) return;
       options = next.options;
       title.textContent = options.title;
       dialog.setAttribute('aria-label', options.title || 'Dialog');
@@ -100,22 +102,29 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
       if (!initialized || lastRender !== options.render || (!options.render && lastContent !== options.content)) {
         const previous = cleanup; cleanup = undefined;
         previous?.();
+        if (!live()) return;
         content.replaceChildren();
         lastRender = options.render; lastContent = options.content; initialized = true;
-        if (lastRender) cleanup = lastRender(content, context) ?? undefined;
-        else content.textContent = options.content ?? '';
+        if (lastRender) {
+          const release = lastRender(content, context);
+          if (!live()) { release?.(); return; }
+          cleanup = release ?? undefined;
+        } else content.textContent = options.content ?? '';
       }
       if (lastFooter !== options.renderFooter) {
         const previous = footerCleanup; footerCleanup = undefined;
         previous?.();
+        if (!live()) return;
         footer.replaceChildren();
         lastFooter = options.renderFooter;
         if (lastFooter) {
           if (!footer.isConnected) panel.append(footer);
-          footerCleanup = lastFooter(footer, context) ?? undefined;
+          const release = lastFooter(footer, context);
+          if (!live()) { release?.(); return; }
+          footerCleanup = release ?? undefined;
         } else footer.remove();
       }
-      binding?.update({ ...options, onEvent: notify });
+      if (live()) binding?.update({ ...options, onEvent: notify });
     }
     function destroy() {
       if (destroyed) return;
@@ -131,11 +140,12 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
     }
     try {
       apply(entry);
-      if (service.getSnapshot().some(item => item.id === id)) {
+      if (live()) {
         binding = mountDialog(dialog, { ...options, initialOpen: false, panel, onEvent: notify });
         service.attach(id, binding.controller);
         binding.controller.setOpen(true);
       }
+      if (!live()) destroy();
     } catch (error) {
       try { destroy(); } catch (cleanupError) { report(options, cleanupError); }
       report(options, error);
@@ -159,9 +169,15 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
           }
         }
         for (const entry of entries) {
+          if (disposed) break;
           if (!service.getSnapshot().some(item => item.id === entry.id)) continue;
           const record = mounted.get(entry.id);
-          if (!record) mounted.set(entry.id, create(entry));
+          if (!record) {
+            const created = create(entry);
+            if (disposed || !service.getSnapshot().some(item => item.id === entry.id)) {
+              try { created.destroy(); } catch (error) { created.report(error); }
+            } else mounted.set(entry.id, created);
+          }
           else {
             try { record.update(entry); }
             catch (error) {
@@ -172,7 +188,7 @@ export function mountModalHost(container: HTMLElement, service = createModalServ
             }
           }
         }
-      } while (dirty);
+      } while (dirty && !disposed);
     } finally { syncing = false; }
   }
   let unsubscribe: Cleanup;
