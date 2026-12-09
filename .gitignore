@@ -4,3 +4,4 @@ node_modules/
 *.tgz
 playwright-report/
 test-results/
+coverage/

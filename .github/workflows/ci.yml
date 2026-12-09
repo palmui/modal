@@ -36,6 +36,16 @@ jobs:
         timeout-minutes: 15
         run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
+      - name: Measure browser execution coverage
+        run: npm run test:browser:coverage
+      - name: Upload browser coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modal-browser-coverage
+          path: coverage/browser/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify native component contracts in Firefox and WebKit
         run: npx playwright test --config playwright.compatibility.config.mjs
       - name: Retain native compatibility evidence

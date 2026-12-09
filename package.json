@@ -50,11 +50,15 @@
     "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/*.js\" --test-coverage-include=\"dist/**/*.js\" tests/*.test.mjs",
     "test:browser": "playwright test",
     "serve": "vite --host 127.0.0.1 --port 5174 --strictPort",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:browser:coverage": "node scripts/run-browser-coverage.mjs"
   },
   "devDependencies": {
     "typescript": "5.9.3",
     "@playwright/test": "1.65.0",
-    "vite": "8.3.6"
+    "vite": "8.3.6",
+    "@bcoe/v8-coverage": "1.0.2",
+    "v8-to-istanbul": "9.3.0",
+    "istanbul-lib-coverage": "3.2.2"
   }
 }
