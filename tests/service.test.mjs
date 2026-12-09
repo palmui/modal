@@ -19,18 +19,26 @@ test('first pending close owns the result and resolves only after presentation f
   const service = createModalService();
   const release = service.host();
   const handle = service.open({ title: 'Modal' });
-  let approve, calls = 0;
+  let approve, calls = 0, settled = false;
+  void handle.closed.then(() => { settled = true; });
   service.attach(handle.id, { close: () => { calls++; return new Promise(resolve => { approve = resolve; }); }, focus: () => {} });
   const first = handle.close('first'), second = handle.close('second');
   assert.equal(first, second);
   await Promise.resolve();
   assert.equal(calls, 1);
+  assert.equal(settled, false);
   approve(true);
   assert.equal(await first, true);
-  assert.equal(service.getSnapshot().length, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false, 'Acceptance is not completion of the rendered exit');
+  assert.deepEqual(service.getSnapshot().map(entry => entry.id), [handle.id]);
   assert.equal(await handle.close('third'), true);
+  assert.equal(calls, 1);
+  assert.equal(settled, false);
   service.finish(handle.id, 'programmatic');
   assert.deepEqual(await handle.closed, { reason: 'programmatic', value: 'first' });
+  assert.equal(settled, true);
+  assert.deepEqual(service.getSnapshot(), []);
   release();
 });
 test('veto clears proposed result and closeAll stops at the first topmost veto', async () => {
@@ -38,12 +46,17 @@ test('veto clears proposed result and closeAll stops at the first topmost veto',
   const release = service.host();
   const lower = service.open({ title: 'Lower' });
   const upper = service.open({ title: 'Upper' });
-  service.attach(upper.id, { close: async () => false, focus() {} });
+  const calls = [];
+  service.attach(lower.id, { close: async () => { calls.push('lower'); return false; }, focus() {} });
+  service.attach(upper.id, { close: async () => { calls.push('upper'); return false; }, focus() {} });
   assert.equal(await service.closeAll(), false);
+  assert.deepEqual(calls, ['upper']);
+  assert.deepEqual(service.getSnapshot().map(entry => entry.id), [lower.id, upper.id]);
   assert.equal(await upper.close(5), false);
+  assert.deepEqual(calls, ['upper','upper']);
   service.finish(upper.id, 'escape');
   assert.deepEqual(await upper.closed, { reason: 'escape', value: undefined });
-  assert.equal(service.getSnapshot()[0].id, lower.id);
+  assert.deepEqual(service.getSnapshot().map(entry => entry.id), [lower.id]);
   release();
   assert.deepEqual(await lower.closed, { reason: 'dispose', value: undefined });
 });
@@ -145,9 +158,11 @@ test('host cancellation settles when the host is released even if its guard neve
 });
 test('button settlement completes an outstanding cancellation successfully', async () => {
  const service=createModalService(),handle=service.open({title:'Cancel'});
- service.attach(handle.id,{close:()=>new Promise(()=>{}),requestClose:()=>new Promise(()=>{}),focus(){}});
+ const reasons=[];
+ service.attach(handle.id,{close:()=>{throw Error('Unexpected programmatic close')},requestClose:reason=>{reasons.push(reason);return new Promise(()=>{});},focus(){}});
  const cancellation=service.cancel(handle.id);
  await Promise.resolve();
+ assert.deepEqual(reasons,['button']);
  service.finish(handle.id,'button');
  assert.equal(await cancellation,true);
  assert.deepEqual(await handle.closed,{reason:'button',value:undefined});
@@ -217,4 +232,34 @@ test('veto releases a shared close intent and permits a different request', asyn
   assert.deepEqual(calls,['button','programmatic']);
   assert.deepEqual(await handle.closed,{reason:'programmatic',value:'accepted'});
   service.dispose();
+});
+
+test('closeAll waits for each rendered exit and preserves top-down order', async () => {
+  const service = createModalService();
+  const release = service.host();
+  const lower = service.open({title:'Lower'});
+  const upper = service.open({title:'Upper'});
+  const calls = [];
+  try {
+    service.attach(lower.id,{close:async()=>{calls.push('lower');return true;},focus(){}});
+    service.attach(upper.id,{close:async()=>{calls.push('upper');return true;},focus(){}});
+    let settled = false;
+    const completion = service.closeAll().then(result => { settled = true; return result; });
+    const turn = () => new Promise(resolve => setImmediate(resolve));
+    await turn();
+    assert.deepEqual(calls,['upper']);
+    assert.equal(settled,false);
+    assert.deepEqual(service.getSnapshot().map(entry=>entry.id),[lower.id,upper.id]);
+    service.finish(upper.id,'programmatic');
+    await turn();
+    assert.deepEqual(calls,['upper','lower']);
+    assert.equal(settled,false);
+    assert.deepEqual(service.getSnapshot().map(entry=>entry.id),[lower.id]);
+    service.finish(lower.id,'programmatic');
+    assert.equal(await completion,true);
+    assert.equal(settled,true);
+    assert.deepEqual(service.getSnapshot(),[]);
+    assert.deepEqual(await lower.closed,{reason:'programmatic',value:undefined});
+    assert.deepEqual(await upper.closed,{reason:'programmatic',value:undefined});
+  } finally { release(); service.dispose(); }
 });
