@@ -57,3 +57,11 @@ test('partial browser reports identify unobserved modules and never claim full-p
     assert.deepEqual(report.unobservedModules, ['unobserved.js']);
   });
 });
+
+test('partial coverage still rejects empty captures, including mixed valid and empty captures', async () => {
+  await withModule(async (dist, output) => {
+    for (const captures of [[[]], [[entry(1, 0)], []]]) {
+      await assert.rejects(() => summarizeBrowserCoverage(captures, dist, output, { allowUnobserved: true }), /Empty browser coverage capture/);
+    }
+  });
+});

@@ -18,6 +18,7 @@ export async function summarizeBrowserCoverage(captures, distRoot, outputRoot, {
   const expected = new Set((await collectFiles(distRoot, path => path.endsWith('.js')))
     .map(path => relative(distRoot, path).replaceAll('\\', '/')));
   if (!expected.size || !captures.length) throw new Error('Missing compiled modules or browser captures');
+  if (captures.some(entries => !Array.isArray(entries) || entries.length === 0)) throw new Error('Empty browser coverage capture');
   const scripts = new Map();
   for (const entries of captures) {
     for (const entry of entries) {
