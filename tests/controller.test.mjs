@@ -105,19 +105,35 @@ test('an exception from a guard emits an error and does not close', async () => 
   assert.equal(events.find(event => event.type === 'error').error, error);
 });
 test('reopening during exit invalidates its stale animation and preserves presentation', async () => {
-  const exit = deferred();
+  const exit = deferred(), reopened = deferred();
   const { controller, surface, calls, events } = fixture({ initialOpen: true });
-  surface.transition = phase => phase === 'closing' ? exit.promise : undefined;
-  controller.attach(surface);
-  await tick();
-  await controller.close();
-  assert.equal(controller.getSnapshot().phase, 'closing');
-  await controller.open();
-  exit.resolve();
-  await tick();
-  assert.equal(controller.getSnapshot().phase, 'open');
-  assert.equal(calls.filter(call => call === 'show').length, 1);
-  assert.ok(!events.some(event => event.type === 'after-close'));
+  const transitions = [];
+  surface.transition = (phase, signal) => {
+    transitions.push({phase, signal});
+    if (phase === 'closing') return exit.promise;
+    if (transitions.length > 1) return reopened.promise;
+  };
+  try {
+    controller.attach(surface);
+    await tick();
+    assert.equal(await controller.close(), true);
+    assert.deepEqual(controller.getSnapshot(), {open:false,phase:'closing',pending:false});
+    assert.deepEqual(transitions.map(t => t.phase), ['opening','closing']);
+    assert.equal(transitions[1].signal.aborted, false);
+    assert.equal(await controller.open(), true);
+    assert.equal(transitions[1].signal.aborted, true);
+    assert.deepEqual(transitions.map(t => t.phase), ['opening','closing','opening']);
+    exit.resolve();
+    await tick();
+    assert.deepEqual(controller.getSnapshot(), {open:true,phase:'opening',pending:false});
+    assert.deepEqual(calls, ['show']);
+    assert.deepEqual(events.map(event => event.type), ['open','after-open','close','open']);
+    reopened.resolve();
+    await tick();
+    assert.deepEqual(controller.getSnapshot(), {open:true,phase:'open',pending:false});
+    assert.deepEqual(calls, ['show']);
+    assert.deepEqual(events.map(event => event.type), ['open','after-open','close','open','after-open']);
+  } finally { controller.destroy(); }
 });
 test('deferred presentation is retried and disposal releases immediately', async () => {
   let ready = false;
@@ -135,14 +151,29 @@ test('deferred presentation is retried and disposal releases immediately', async
   assert.equal(events.at(-1).reason, 'dispose');
   assert.equal(await controller.open(), false);
 });
-test('forceClose bypasses a pending guard and reports the native reason', async () => {
-  const { controller, surface, events } = fixture({ initialOpen: true, beforeClose: () => new Promise(() => {}) });
-  controller.attach(surface);
-  const pending = controller.close();
-  controller.forceClose('native');
-  assert.equal(await pending, false);
-  assert.equal(controller.getSnapshot().phase, 'closed');
-  assert.equal(events.at(-1).reason, 'native');
+test('forceClose aborts an entered guard and ignores its late resolution', async () => {
+  const gate = deferred(), entered = deferred();
+  const { controller, surface, events, calls } = fixture({ initialOpen: true, beforeClose: context => {
+    entered.resolve(context);
+    return gate.promise;
+  } });
+  try {
+    controller.attach(surface);
+    await tick();
+    const pending = controller.close();
+    const {signal, reason} = await entered.promise;
+    assert.equal(reason, 'programmatic');
+    assert.equal(signal.aborted, false);
+    assert.deepEqual(controller.getSnapshot(), {open:true,phase:'open',pending:true});
+    controller.forceClose('native');
+    assert.equal(signal.aborted, true);
+    assert.equal(await pending, false);
+    gate.resolve(true);
+    await tick();
+    assert.deepEqual(controller.getSnapshot(), {open:false,phase:'closed',pending:false});
+    assert.deepEqual(calls, ['show','opening',['hide',true]]);
+    assert.deepEqual(events, [{type:'open'},{type:'after-open'},{type:'close',reason:'native'},{type:'after-close',reason:'native'}]);
+  } finally { controller.destroy(); }
 });
 test('closed request before surface attachment still settles lifecycle', async () => {
   const { controller, events } = fixture({ initialOpen: true });
