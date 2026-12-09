@@ -34,13 +34,18 @@ test('native modal focus wraps, Escape closes and original focus and scroll valu
 
 test('guarded Escape and backdrop gestures share the controller policy', async ({ page }) => {
   await page.evaluate(async () => {
-    window.a = window.create({ beforeClose: () => new Promise(resolve => { window.approve = resolve; }) });
+    window.guardReasons = [];
+    window.a = window.create({ beforeClose: ({reason}) => {
+      window.guardReasons.push(reason);
+      return new Promise(resolve => { window.approve = resolve; });
+    } });
     await window.a.controller.open();
   });
   const dialog = page.locator('#dialog-1');
   await expect(dialog).toHaveAttribute('data-state', 'open');
   await page.keyboard.press('Escape');
   await expect(dialog.locator('section')).toHaveAttribute('aria-busy', 'true');
+  await expect.poll(() => page.evaluate(() => window.guardReasons)).toEqual(['escape']);
   await page.evaluate(() => window.approve(false));
   await expect(dialog.locator('section')).not.toHaveAttribute('aria-busy', 'true');
   await expect(dialog).toHaveAttribute('open', '');
@@ -51,11 +56,17 @@ test('guarded Escape and backdrop gestures share the controller policy', async (
   await page.mouse.move(2, 2);
   await page.mouse.up();
   await expect(dialog.locator('section')).not.toHaveAttribute('aria-busy', 'true');
+  expect(await page.evaluate(() => window.guardReasons)).toEqual(['escape']);
+  expect(await page.evaluate(() => window.a.controller.getSnapshot())).toEqual({open:true,phase:'open',pending:false});
   await page.mouse.click(2, 2);
   await expect(dialog.locator('section')).toHaveAttribute('aria-busy', 'true');
+  await expect.poll(() => page.evaluate(() => window.guardReasons)).toEqual(['escape','backdrop']);
   await page.evaluate(() => window.approve(true));
   await expect(dialog).not.toHaveAttribute('open', '');
-  expect(await page.evaluate(() => window.a.events.at(-1).reason)).toBe('backdrop');
+  expect(await page.evaluate(() => window.a.events)).toEqual([
+    {type:'open'},{type:'after-open'},{type:'close-prevented',reason:'escape'},
+    {type:'close',reason:'backdrop'},{type:'after-close',reason:'backdrop'},
+  ]);
 });
 
 test('closing a lower sibling does not steal focus or unlock the top sibling', async ({ page }) => {
@@ -103,8 +114,31 @@ test('external native close, destroy and remount release listeners and DOM resou
     window.a.binding.destroy();
     window.a.binding.destroy();
   });
-  await expect(page.locator('#dialog-1')).not.toHaveAttribute('open', '');
+  const dialog=page.locator('#dialog-1');
+  await expect(dialog).not.toHaveAttribute('open', '');
   expect(await page.evaluate(() => document.body.style.getPropertyValue('overflow-y'))).toBe('');
+  await expect(dialog).not.toHaveAttribute('aria-modal');
+  await expect(dialog.locator('section')).not.toHaveAttribute('tabindex');
+  const before=await page.evaluate(()=>window.a.events.slice());
+  await page.evaluate(async()=>{
+    const {mountDialog}=await import('/dist/index.js');
+    window.remountEvents=[];
+    window.remounted=mountDialog(window.a.dialog,{onEvent:event=>window.remountEvents.push(event)});
+    await window.remounted.controller.open();
+  });
+  await expect(dialog).toHaveAttribute('data-state','open');
+  await expect(dialog.getByRole('textbox',{name:'Name'})).toBeFocused();
+  expect(await page.evaluate(()=>window.a.dialog.querySelector('input')===window.a.input)).toBe(true);
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(dialog).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.a.events)).toEqual(before);
+  expect(await page.evaluate(()=>window.remountEvents)).toEqual([
+    {type:'open'},{type:'after-open'},{type:'close',reason:'button'},{type:'after-close',reason:'button'},
+  ]);
+  await page.evaluate(()=>{window.remounted.destroy();window.remounted.destroy();});
+  await expect(dialog).toBeAttached();
+  await expect(dialog).not.toHaveAttribute('aria-modal');
+  expect(await page.evaluate(()=>document.body.style.getPropertyValue('overflow-y'))).toBe('');
 });
 
 test('a closing animation retains the native top layer and reopening cancels stale completion', async ({ page }) => {
@@ -133,7 +167,9 @@ test('Vanilla host renders safe text and custom content shares guarded programma
   await expect(dialog).toContainText('<img src=x onerror=alert(1)>');
   await expect(dialog.locator('img')).toHaveCount(0);
   await page.evaluate(() => {
+    window.rendered=0;window.cleaned=0;
     window.handle.update({ title: 'Updated', render(container, context) {
+      window.rendered++;
       const button = document.createElement('button');
       button.textContent = 'Save';
       button.onclick = () => context.close(42);
@@ -141,9 +177,18 @@ test('Vanilla host renders safe text and custom content shares guarded programma
       return () => { window.cleaned = (window.cleaned || 0) + 1; };
     } });
   });
-  await page.getByRole('button', { name: 'Save' }).click();
+  const save=page.getByRole('button',{name:'Save'});
+  await expect(save).toBeVisible();
+  const original=await save.elementHandle();
+  try{
+    await page.evaluate(()=>window.handle.update({title:'Renamed'}));
+    await expect(page.getByRole('dialog',{name:'Renamed'})).toBeVisible();
+    expect(await save.evaluate((node,initial)=>node===initial,original)).toBe(true);
+    expect(await page.evaluate(()=>({rendered,cleaned}))).toEqual({rendered:1,cleaned:0});
+    await save.click();
+  }finally{await original.dispose();}
   expect(await page.evaluate(() => window.handle.closed)).toEqual({ reason: 'programmatic', value: 42 });
-  await expect(page.getByRole('dialog', { name: 'Updated' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Renamed' })).toHaveCount(0);
   expect(await page.evaluate(() => window.cleaned)).toBe(1);
 });
 
