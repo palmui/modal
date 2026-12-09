@@ -35,12 +35,17 @@ test('surface ownership is exclusive, detach is idempotent and a controller can 
     assert.deepEqual(c.getSnapshot(), { open: false, phase: 'closed', pending: false });
     assert.deepEqual(a.calls, ['show', 'opening', 'focus', ['hide', true]]);
     assert.equal(events.at(-1).reason, 'dispose');
-    c.attach(b.surface);
+    const detachB = c.attach(b.surface);
     assert.equal(await c.open(), true);
     await settle();
     detach();
     assert.equal(c.getSnapshot().phase, 'open');
     assert.deepEqual(b.calls, ['show', 'opening']);
+    detachB();
+    assert.deepEqual(c.getSnapshot(), {open:false,phase:'closed',pending:false});
+    assert.deepEqual(b.calls, ['show','opening',['hide',true]]);
+    detachB();
+    assert.deepEqual(b.calls, ['show','opening',['hide',true]]);
     c.destroy();
     c.destroy();
     assert.equal(await c.toggle(), false);
@@ -196,9 +201,44 @@ test('throwing public observers cannot prevent closure or later observers from s
     assert.equal(await c.close(), true);
     await settle();
     assert.equal(c.getSnapshot().phase, 'closed');
-    assert.ok(seen.includes('opening'));
-    assert.ok(seen.includes('closed'));
-    assert.ok(reported.includes(eventFailure));
-    assert.ok(reported.some(error => error instanceof AggregateError && error.errors.includes(subscriberFailure)));
+    // Each transition must still be observable even when an earlier observer throws.
+    assert.deepEqual(seen.filter((phase,index) => index === 0 || phase !== seen[index-1]), ['closed','opening','open','closing','closed']);
+    assert.equal(reported.filter(error => error === eventFailure).length, 1);
+    const subscriberReports = reported.filter(error => error instanceof AggregateError);
+    assert.equal(subscriberReports.length, 1);
+    assert.deepEqual(subscriberReports[0].errors, [subscriberFailure]);
+    assert.deepEqual(p.calls, ['show','opening','closing',['hide',true]]);
   } finally { stop(); observe(); c.destroy(); }
+});
+
+test('deferred controlled close keeps presentation open until acknowledgement and preserves request reason', async () => {
+  const approval = deferred(), entered = deferred();
+  const events = [], p = presentation();
+  const c = createModalController({
+    initialOpen:true,
+    onOpenChange(next,context) {
+      entered.resolve({next,context});
+      return approval.promise;
+    },
+    onEvent:event=>events.push(event),
+  });
+  try {
+    c.attach(p.surface);
+    await settle();
+    const closing = c.requestClose('button');
+    const {next,context} = await entered.promise;
+    assert.equal(next,false);
+    assert.equal(context.reason,'button');
+    assert.equal(context.signal.aborted,false);
+    assert.deepEqual(c.getSnapshot(),{open:true,phase:'open',pending:true});
+    assert.deepEqual(p.calls,['show','opening']);
+    assert.deepEqual(events,[{type:'open'},{type:'after-open'}]);
+    c.setOpen(false);
+    approval.resolve(true);
+    assert.equal(await closing,true);
+    await settle();
+    assert.deepEqual(c.getSnapshot(),{open:false,phase:'closed',pending:false});
+    assert.deepEqual(p.calls,['show','opening','closing',['hide',true]]);
+    assert.deepEqual(events,[{type:'open'},{type:'after-open'},{type:'close',reason:'button'},{type:'after-close',reason:'button'}]);
+  } finally { c.destroy(); }
 });
