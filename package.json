@@ -47,6 +47,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test tests/*.test.mjs",
+    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/*.js\" --test-coverage-include=\"dist/**/*.js\" tests/*.test.mjs",
     "test:browser": "playwright test",
     "serve": "vite --host 127.0.0.1 --port 5174 --strictPort",
     "prepack": "npm run build"

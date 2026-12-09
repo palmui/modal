@@ -30,7 +30,8 @@ jobs:
           (cd .dependencies/core && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
           (cd .dependencies/tokens && npm pack --pack-destination "$RUNNER_TEMP")
       - run: npm install --ignore-scripts --no-save "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" "focus-trap@8.2.6"
-      - run: npm test
+      - name: Run unit tests and report compiled module coverage
+        run: npm run test:coverage
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - name: Verify packaged API
