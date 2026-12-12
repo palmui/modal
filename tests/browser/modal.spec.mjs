@@ -1155,3 +1155,184 @@ test('replacing a body renderer with text releases it once and keeps literal con
   expect(await page.evaluate(()=>window.cleanups)).toBe(1);
   await page.evaluate(()=>window.host.destroy());
 });
+
+test('failed mount with a busy supplied controller restores attributes and permits a later mount',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createModalController,mountDialog}=await import('/dist/index.js');
+    const controller=createModalController();
+    const a=window.create({controller}),b=window.create();
+    b.binding.destroy();
+    b.dialog.setAttribute('aria-modal','false');
+    b.dialog.dataset.state='caller';
+    b.panel.setAttribute('aria-busy','false');
+    let rejected=false;
+    try{const invalid=mountDialog(b.dialog,{controller});invalid.destroy();}
+    catch(error){rejected=error instanceof Error;}
+    const restored=[b.dialog.getAttribute('aria-modal'),b.dialog.dataset.state,b.panel.getAttribute('aria-busy'),b.panel.getAttribute('tabindex')];
+    await controller.open();
+    const originalActive=a.dialog.matches(':modal')&&!b.dialog.open;
+    a.binding.destroy();
+    const replacement=mountDialog(b.dialog,{controller});
+    try{
+      await controller.open();
+      const replacementActive=b.dialog.matches(':modal')&&!a.dialog.open;
+      replacement.destroy();
+      replacement.update({initialOpen:true,lockScroll:true});
+      return {rejected,restored,originalActive,replacementActive,closed:!b.dialog.open,
+        unlocked:document.body.style.overflowY,state:b.dialog.dataset.state};
+    }finally{replacement.destroy();a.binding.destroy();controller.destroy();a.dialog.remove();b.dialog.remove();}
+  });
+  expect(result).toEqual({rejected:true,restored:['false','caller','false',null],
+    originalActive:true,replacementActive:true,closed:true,unlocked:'',state:'caller'});
+});
+
+test('mount requires an active document and does not change caller markup on rejection',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {mountDialog}=await import('/dist/index.js');
+    const other=document.implementation.createHTMLDocument('Inactive');
+    const dialog=other.createElement('dialog'),panel=other.createElement('section');
+    panel.className='palm-ui-dialog__panel';dialog.append(panel);other.body.append(dialog);
+    let rejected=false;
+    try{const invalid=mountDialog(dialog);invalid.destroy();}
+    catch(error){rejected=error instanceof Error;}
+    const unchanged=!dialog.hasAttribute('aria-modal')&&!panel.hasAttribute('tabindex');
+    document.body.append(document.adoptNode(dialog));
+    const binding=mountDialog(dialog);
+    try{
+      await binding.controller.open();
+      return {rejected,unchanged,active:dialog.matches(':modal')};
+    }finally{binding.destroy();dialog.remove();}
+  });
+  expect(result).toEqual({rejected:true,unchanged:true,active:true});
+});
+
+test('cancel events request dismissal only from the top layer and preserve guard veto',async({page})=>{
+  await page.evaluate(async()=>{
+    window.guardReasons=[];window.allowed=false;
+    const guard=label=>({reason})=>{window.guardReasons.push([label,reason]);return window.allowed;};
+    window.a=window.create({beforeClose:guard('lower')});
+    window.b=window.create({beforeClose:guard('upper')});
+    await window.a.controller.open();await window.b.controller.open();
+  });
+  const a=page.locator('#dialog-1'),b=page.locator('#dialog-2');
+  await expect(b).toHaveAttribute('data-state','open');
+  const prevented=await page.evaluate(()=>{
+    const lower=new Event('cancel',{cancelable:true});
+    const upper=new Event('cancel',{cancelable:true});
+    window.a.dialog.dispatchEvent(lower);window.b.dialog.dispatchEvent(upper);
+    return [lower.defaultPrevented,upper.defaultPrevented];
+  });
+  expect(prevented).toEqual([true,true]);
+  await expect.poll(()=>page.evaluate(()=>window.b.events)).toContainEqual({type:'close-prevented',reason:'escape'});
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([['upper','escape']]);
+  await expect(page.locator('dialog:modal')).toHaveCount(2);
+  await page.evaluate(()=>{window.allowed=true;window.b.dialog.dispatchEvent(new Event('cancel',{cancelable:true}));});
+  await expect(b).not.toHaveAttribute('open','');
+  await expect(a.locator('input')).toBeFocused();
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([['upper','escape'],['upper','escape']]);
+  await page.keyboard.press('Escape');
+  await expect(a).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([['upper','escape'],['upper','escape'],['lower','escape']]);
+  await page.evaluate(()=>{window.b.binding.destroy();window.a.binding.destroy();});
+});
+
+test('autofocus takes priority over the first input and explicit focus follows updated selector',async({page})=>{
+  await page.evaluate(async()=>{
+    const a=window.create();window.a=a;
+    a.end.setAttribute('autofocus','');
+    await a.controller.open();
+  });
+  const dialog=page.locator('#dialog-1');
+  await expect(dialog.getByRole('button',{name:'Last'})).toBeFocused();
+  await page.evaluate(()=>{
+    window.a.binding.update({initialFocus:'input'});
+    window.a.controller.focus();
+  });
+  await expect(dialog.locator('input')).toBeFocused();
+  await page.evaluate(()=>window.a.binding.update({initialFocus:()=>{throw new Error('Resolver failed');}}));
+  await page.evaluate(()=>window.a.controller.focus());
+  await expect(dialog.locator('section')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toHaveAttribute('open','');
+  await page.evaluate(()=>window.a.binding.destroy());
+});
+
+test('removed nested invoker does not strand focus outside the remaining modal',async({page})=>{
+  await page.locator('#opener').focus();
+  await page.evaluate(async()=>{
+    const a=window.create(),b=window.create({},a.panel);window.a=a;window.b=b;
+    await a.controller.open();a.end.focus();await b.controller.open();
+    a.end.remove();
+    await b.controller.close();
+  });
+  const parent=page.locator('#dialog-1');
+  await expect(parent).toHaveAttribute('data-state','open');
+  await expect(page.locator('#dialog-2')).not.toHaveAttribute('open','');
+  await expect.poll(()=>parent.evaluate(node=>node.contains(document.activeElement))).toBe(true);
+  expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('hidden');
+  await page.keyboard.press('Escape');
+  await expect(parent).not.toHaveAttribute('open','');
+  await expect(page.locator('#opener')).toBeFocused();
+  expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+  await page.evaluate(()=>{window.b.binding.destroy();window.a.binding.destroy();});
+});
+
+test('shadow-local Tab starts from a programmatically focused non-tabbable element',async({page})=>{
+  await page.evaluate(async()=>{
+    const host=document.createElement('div');document.body.append(host);
+    const root=host.attachShadow({mode:'closed'});
+    const a=window.create({initialFocus:()=>window.marker},root);
+    const marker=document.createElement('span');marker.tabIndex=-1;marker.textContent='Reading position';
+    a.end.before(marker);window.marker=marker;
+    window.focusCase={host,root,a,marker};
+    await a.controller.open();
+  });
+  const focus=()=>page.evaluate(()=>{
+    const {root,a,marker}=window.focusCase;
+    return root.activeElement===marker?'marker':root.activeElement===a.input?'input':root.activeElement===a.end?'last':'other';
+  });
+  expect(await focus()).toBe('marker');
+  await page.keyboard.press('Tab');expect(await focus()).toBe('last');
+  await page.evaluate(()=>window.focusCase.marker.focus());
+  await page.keyboard.press('Shift+Tab');expect(await focus()).toBe('input');
+  await page.keyboard.press('Escape');
+  await expect.poll(()=>page.evaluate(()=>window.focusCase.a.dialog.open)).toBe(false);
+  await page.evaluate(()=>{const {a,host}=window.focusCase;a.binding.destroy();host.remove();});
+});
+
+test('shadow-local Tab keeps the panel focused when there are no tabbable controls',async({page})=>{
+  await page.evaluate(async()=>{
+    const host=document.createElement('div');document.body.append(host);
+    const root=host.attachShadow({mode:'closed'});
+    const a=window.create({},root);
+    for(const control of [a.close,a.input,a.end])control.disabled=true;
+    window.emptyCase={host,root,a};
+    await a.controller.open();
+  });
+  const focus=()=>page.evaluate(()=>window.emptyCase.root.activeElement===window.emptyCase.a.panel);
+  expect(await focus()).toBe(true);
+  await page.keyboard.press('Tab');expect(await focus()).toBe(true);
+  await page.keyboard.press('Shift+Tab');expect(await focus()).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect.poll(()=>page.evaluate(()=>window.emptyCase.a.dialog.open)).toBe(false);
+  await page.evaluate(()=>{const {a,host}=window.emptyCase;a.binding.destroy();host.remove();});
+});
+
+test('infinite consumer animation cannot prevent open or close completion',async({page})=>{
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(async()=>{
+    const css=document.createElement('style');css.textContent='@keyframes palm-ui-dialog-consumer-loop { from { opacity:1 } to { opacity:.9 } }';
+    document.head.append(css);
+    const a=window.create();window.a=a;
+    a.panel.style.animation='palm-ui-dialog-consumer-loop 1s linear infinite';
+    await a.controller.open();
+  });
+  const dialog=page.locator('#dialog-1');
+  await expect(dialog).toHaveAttribute('data-state','open');
+  expect(await dialog.locator('section').evaluate(node=>node.getAnimations().some(animation=>animation.effect.getComputedTiming().endTime===Infinity))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.a.events)).toEqual([{type:'open'},{type:'after-open'},{type:'close',reason:'escape'},{type:'after-close',reason:'escape'}]);
+  expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+  await page.evaluate(()=>window.a.binding.destroy());
+});
