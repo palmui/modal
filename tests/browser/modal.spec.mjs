@@ -242,10 +242,14 @@ test('service disposal cleans every native entry even when one custom cleanup th
 });
 
 test('native service footer is separate from scrollable content and releases its renderer on update and close', async ({page}) => {
+  await page.setViewportSize({width:390,height:640});
   await page.evaluate(() => {
     window.host=window.mountModalHost(document.body);
     window.footerCleanups=0;
-    window.handle=window.host.service.open({title:'With footer',render(content){const field=document.createElement('input');field.setAttribute('aria-label','Name');content.append(field);},renderFooter(footer,context){
+    window.handle=window.host.service.open({title:'With footer',render(content){
+      const field=document.createElement('input');field.setAttribute('aria-label','Name');content.append(field);
+      for(let i=0;i<30;i++){const paragraph=document.createElement('p');paragraph.textContent='Content section '+(i+1);content.append(paragraph);}
+    },renderFooter(footer,context){
       const action=document.createElement('button');action.textContent='Confirm';action.onclick=()=>context.close('ok');footer.append(action);
       return ()=>{window.footerCleanups++;};
     }});
@@ -254,6 +258,17 @@ test('native service footer is separate from scrollable content and releases its
   await expect(dialog.locator('.palm-ui-dialog__panel > .palm-ui-dialog__footer')).toBeVisible();
   await expect(dialog.locator('.palm-ui-dialog__body button')).toHaveCount(0);
   await expect(dialog.locator('.palm-ui-dialog__close svg')).toHaveCount(1);
+  const footer=dialog.locator('footer'), body=dialog.locator('.palm-ui-dialog__body');
+  const before=await footer.boundingBox();
+  expect(before).not.toBeNull();
+  expect(await body.evaluate(node=>node.scrollHeight>node.clientHeight)).toBe(true);
+  await body.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  await expect.poll(()=>body.evaluate(node=>node.scrollTop)).toBeGreaterThan(0);
+  const after=await footer.boundingBox();
+  expect(after).not.toBeNull();
+  expect(Math.abs(after.y-before.y)).toBeLessThanOrEqual(1);
+  expect(after.y+after.height).toBeLessThanOrEqual(641);
+  await expect(dialog.getByRole('button',{name:'Confirm'})).toBeInViewport();
   await page.evaluate(()=>window.handle.update({renderFooter:undefined}));
   await expect(dialog.locator('footer')).toHaveCount(0);
   expect(await page.evaluate(()=>window.footerCleanups)).toBe(1);
