@@ -842,3 +842,41 @@ test('forced-colors preserves visible close focus and dialog border',async({page
   await expect(page.locator('#opener')).toBeFocused();
   await page.evaluate(()=>window.a.binding.destroy());
 });
+
+test.describe('emulated touch input',()=>{
+  test.use({hasTouch:true,viewport:{width:390,height:640}});
+  test('tap close honors veto, retry and teardown',async({page})=>{
+    await page.evaluate(async()=>{
+      window.allow=false;window.guardReasons=[];
+      window.a=window.create({beforeClose:({reason})=>{window.guardReasons.push(reason);return window.allow;}});
+      await window.a.controller.open();
+    });
+    const dialog=page.locator('#dialog-1'),close=dialog.getByRole('button',{name:'Close',exact:true});
+    await expect(dialog).toHaveAttribute('data-state','open');
+    await close.tap();
+    await expect.poll(()=>page.evaluate(()=>window.a.events)).toContainEqual({type:'close-prevented',reason:'button'});
+    await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+    await page.evaluate(()=>{window.allow=true;});
+    await close.tap();
+    await expect(dialog).not.toHaveAttribute('open','');
+    expect(await page.evaluate(()=>window.guardReasons)).toEqual(['button','button']);
+    await page.evaluate(()=>window.a.binding.destroy());
+    expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+  });
+  test('tap backdrop requests a single backdrop dismissal',async({page})=>{
+    await page.evaluate(async()=>{
+      window.guardReasons=[];
+      window.a=window.create({beforeClose:({reason})=>{window.guardReasons.push(reason);return true;}});
+      await window.a.controller.open();
+    });
+    const dialog=page.locator('#dialog-1');
+    await expect(dialog).toHaveAttribute('data-state','open');
+    const bounds=await dialog.locator('section').boundingBox();expect(bounds).not.toBeNull();
+    expect(bounds.y).toBeGreaterThan(4);
+    await page.touchscreen.tap(2,2);
+    await expect(dialog).not.toHaveAttribute('open','');
+    expect(await page.evaluate(()=>window.guardReasons)).toEqual(['backdrop']);
+    await page.evaluate(()=>window.a.binding.destroy());
+    expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+  });
+});
