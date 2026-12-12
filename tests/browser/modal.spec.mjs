@@ -581,3 +581,78 @@ for(const side of ['left','right','top','bottom']){
     await expect(dialog).toHaveCount(0);
   });
 }
+
+test('binding update cannot replace the logical policy or observers of a supplied controller',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createModalController}=await import('/dist/index.js');
+    window.ownerEvents=[];window.guardReasons=[];window.foreignCalls=[];
+    const controller=createModalController({
+      persistent:true,
+      beforeClose:({reason})=>{window.guardReasons.push(reason);return true;},
+      onEvent:event=>window.ownerEvents.push(event),
+    });
+    window.a=window.create({controller});
+    window.a.binding.update({
+      persistent:false,
+      beforeClose:()=>{window.foreignCalls.push('guard');return false;},
+      onEvent:()=>window.foreignCalls.push('event'),
+    });
+    await controller.open();
+  });
+  const dialog=page.locator('#dialog-1');
+  await expect(dialog).toHaveAttribute('data-state','open');
+  await page.keyboard.press('Escape');
+  await expect.poll(()=>page.evaluate(()=>window.ownerEvents)).toContainEqual({type:'close-prevented',reason:'escape'});
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([]);
+  expect(await page.evaluate(()=>window.a.controller.close())).toBe(true);
+  await expect(dialog).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual(['programmatic']);
+  expect(await page.evaluate(()=>window.foreignCalls)).toEqual([]);
+  expect(await page.evaluate(()=>window.ownerEvents)).toEqual([
+    {type:'open'},{type:'after-open'},{type:'close-prevented',reason:'escape'},
+    {type:'close',reason:'programmatic'},{type:'after-close',reason:'programmatic'},
+  ]);
+  await page.evaluate(()=>{window.a.binding.destroy();window.a.controller.destroy();});
+});
+
+test('destroy detaches a supplied controller without destroying it and permits a new native binding',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createModalController}=await import('/dist/index.js');
+    const controller=createModalController();
+    window.a=window.create({controller});
+    await controller.open();
+  });
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  await page.evaluate(()=>{
+    window.a.binding.destroy();
+    window.b=window.create({controller:window.a.controller});
+  });
+  await expect(page.locator('#dialog-1')).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.b.controller.getSnapshot())).toEqual({open:false,phase:'closed',pending:false});
+  expect(await page.evaluate(()=>window.b.controller.open())).toBe(true);
+  await expect(page.locator('#dialog-2:modal')).toHaveCount(1);
+  await page.evaluate(()=>window.a.binding.destroy());
+  await expect(page.locator('#dialog-2:modal')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dialog-2')).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.b.controller.getSnapshot())).toEqual({open:false,phase:'closed',pending:false});
+  await page.evaluate(()=>{window.b.binding.destroy();window.b.controller.destroy();});
+});
+
+test('a disconnected initially open dialog presents after connection and refresh',async({page})=>{
+  const before=await page.evaluate(()=>{
+    const parent=document.createElement('div');
+    window.a=window.create({initialOpen:true},parent);
+    window.detachedParent=parent;
+    return {snapshot:window.a.controller.getSnapshot(),nativeOpen:window.a.dialog.open,events:window.a.events};
+  });
+  expect(before).toEqual({snapshot:{open:true,phase:'closed',pending:false},nativeOpen:false,events:[]});
+  await page.evaluate(()=>document.body.append(window.detachedParent));
+  await expect(page.locator('#dialog-1')).not.toHaveAttribute('open','');
+  await page.evaluate(()=>window.a.controller.refresh());
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  await expect(page.locator('#dialog-1')).toHaveAttribute('data-state','open');
+  expect(await page.evaluate(()=>window.a.events)).toEqual([{type:'open'},{type:'after-open'}]);
+  await page.evaluate(()=>window.a.binding.destroy());
+});
