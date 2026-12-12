@@ -656,3 +656,31 @@ test('a disconnected initially open dialog presents after connection and refresh
   expect(await page.evaluate(()=>window.a.events)).toEqual([{type:'open'},{type:'after-open'}]);
   await page.evaluate(()=>window.a.binding.destroy());
 });
+
+test('host geometry and compact presentation update without obsolete inline overrides',async({page})=>{
+  await page.evaluate(()=>{
+    window.host=window.mountModalHost(document.body);
+    window.handle=window.host.service.open({title:'Layout',content:'Layout content'});
+  });
+  const dialog=page.locator('dialog'),panel=dialog.locator('.palm-ui-dialog__panel'),title=dialog.getByRole('heading',{name:'Layout'});
+  await expect(dialog).toHaveAttribute('data-state','open');
+  await expect(dialog).toHaveAccessibleName('Layout');
+  const normal=await panel.boundingBox();expect(normal).not.toBeNull();
+  const normalTitle=await title.boundingBox();expect(normalTitle).not.toBeNull();
+  await page.evaluate(()=>window.handle.update({width:'240px',compact:true}));
+  await expect.poll(async()=>Math.abs((await panel.boundingBox()).width-240)).toBeLessThanOrEqual(1);
+  await expect(dialog).toHaveAccessibleName('Layout');
+  await expect.poll(async()=>{const box=await title.boundingBox();return box&&box.width<=1.5&&box.height<=1.5;}).toBeTruthy();
+  await page.evaluate(()=>window.handle.update({side:'right',size:'180px',compact:false}));
+  await expect.poll(async()=>{const box=await panel.boundingBox();return box&&Math.abs(box.width-180)<=1&&Math.abs(box.x-720)<=1&&Math.abs(box.height-700)<=1;}).toBeTruthy();
+  expect(await panel.evaluate(node=>node.style.maxInlineSize)).toBe('');
+  await expect(title).toBeVisible();
+  await page.evaluate(()=>window.handle.update({side:undefined,size:undefined,width:undefined}));
+  await expect.poll(async()=>Math.abs((await panel.boundingBox()).width-normal.width)).toBeLessThanOrEqual(1);
+  expect(await panel.evaluate(node=>[node.style.maxInlineSize,node.style.getPropertyValue('--palm-drawer-size')])).toEqual(['','']);
+  await expect(dialog).not.toHaveAttribute('data-side',/.+/);
+  await expect.poll(async()=>Math.abs((await title.boundingBox()).width-normalTitle.width)).toBeLessThanOrEqual(1);
+  await expect(dialog).toHaveAccessibleName('Layout');
+  await page.evaluate(()=>window.host.destroy());
+  await expect(dialog).toHaveCount(0);
+});
