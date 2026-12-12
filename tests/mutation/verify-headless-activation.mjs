@@ -9,7 +9,7 @@ assert.ok(scope === 'controller' || scope === 'service');
 const file = 'dist/' + scope + '.js';
 const source = readFileSync(file, 'utf8');
 const pattern = scope === 'controller'
-  ? /initial\.initialOpen\s*\?\?\s*false/g
+  ? /pending:\s*false\s*\}\)\)/g
   : /if\s*\(!session\)\s*return false;/g;
 const matches = [...source.matchAll(pattern)];
 assert.equal(matches.length, 1, 'Expected one known public contract control');
