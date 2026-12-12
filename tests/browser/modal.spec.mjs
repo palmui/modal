@@ -171,11 +171,16 @@ test('Vanilla host renders safe text and custom content shares guarded programma
   await expect(dialog.locator('img')).toHaveCount(0);
   await page.evaluate(() => {
     window.rendered=0;window.cleaned=0;
-    window.handle.update({ title: 'Updated', render(container, context) {
+    window.guardAllowed=false;window.guardReasons=[];window.closeAttempts=[];window.settled=false;
+    void window.handle.closed.then(()=>{window.settled=true;});
+    window.handle.update({ title: 'Updated', beforeClose({reason}) {
+      window.guardReasons.push(reason);
+      return window.guardAllowed;
+    }, render(container, context) {
       window.rendered++;
       const button = document.createElement('button');
       button.textContent = 'Save';
-      button.onclick = () => context.close(42);
+      button.onclick = () => { void context.close(42).then(result=>window.closeAttempts.push(result)); };
       container.append(button);
       return () => { window.cleaned = (window.cleaned || 0) + 1; };
     } });
@@ -189,7 +194,16 @@ test('Vanilla host renders safe text and custom content shares guarded programma
     expect(await save.evaluate((node,initial)=>node===initial,original)).toBe(true);
     expect(await page.evaluate(()=>({rendered,cleaned}))).toEqual({rendered:1,cleaned:0});
     await save.click();
+    await expect.poll(()=>page.evaluate(()=>window.closeAttempts)).toEqual([false]);
+    await expect(page.getByRole('dialog',{name:'Renamed'})).toBeVisible();
+    await expect(page.locator('dialog:modal')).toHaveCount(1);
+    expect(await page.evaluate(()=>({guardReasons,settled,cleaned}))).toEqual({guardReasons:['programmatic'],settled:false,cleaned:0});
+    expect(await save.evaluate((node,initial)=>node===initial,original)).toBe(true);
+    await page.evaluate(()=>{window.guardAllowed=true;});
+    await save.click();
   }finally{await original.dispose();}
+  await expect.poll(()=>page.evaluate(()=>window.closeAttempts)).toEqual([false,true]);
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual(['programmatic','programmatic']);
   expect(await page.evaluate(() => window.handle.closed)).toEqual({ reason: 'programmatic', value: 42 });
   await expect(page.getByRole('dialog', { name: 'Renamed' })).toHaveCount(0);
   expect(await page.evaluate(() => window.cleaned)).toBe(1);
