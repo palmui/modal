@@ -684,3 +684,44 @@ test('host geometry and compact presentation update without obsolete inline over
   await page.evaluate(()=>window.host.destroy());
   await expect(dialog).toHaveCount(0);
 });
+
+for(const variant of ['owned','supplied controller','supplied binding','supplied binding update']){
+  test('returnFocus false suppresses opener restoration for '+variant,async({page})=>{
+    const opener=page.locator('#opener');
+    await opener.focus();
+    await expect(opener).toBeFocused();
+    await page.evaluate(async variant=>{
+      const {createModalController}=await import('/dist/index.js');
+      if(variant==='owned'){
+        window.a=window.create({returnFocus:false});
+      }else{
+        const controller=createModalController(variant==='supplied controller'?{returnFocus:false}:{});
+        window.a=window.create(variant==='supplied binding'?{controller,returnFocus:false}:{controller});
+      }
+      await window.a.controller.open();
+      if(variant==='supplied binding update')window.a.binding.update({returnFocus:false});
+    },variant);
+    const dialog=page.locator('#dialog-1');
+    await expect(dialog.getByRole('textbox',{name:'Name'})).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toHaveAttribute('open','');
+    await expect(opener).not.toBeFocused();
+    await page.evaluate(()=>{window.a.binding.destroy();window.a.controller.destroy();});
+  });
+}
+
+test('removing the supplied binding returnFocus override restores default opener focus',async({page})=>{
+  const opener=page.locator('#opener');
+  await opener.focus();
+  await page.evaluate(async()=>{
+    const {createModalController}=await import('/dist/index.js');
+    window.a=window.create({controller:createModalController(),returnFocus:false});
+    await window.a.controller.open();
+    window.a.binding.update({});
+  });
+  await expect(page.locator('#dialog-1 input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dialog-1')).not.toHaveAttribute('open','');
+  await expect(opener).toBeFocused();
+  await page.evaluate(()=>{window.a.binding.destroy();window.a.controller.destroy();});
+});
