@@ -921,3 +921,73 @@ test('native modal escapes a transformed clipping ancestor and dismisses outside
   await page.evaluate(()=>window.a.binding.destroy());
   expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
 });
+
+for(const variant of ['dialog','left','right','top','bottom']){
+  test('live resize preserves '+variant+' geometry, focused content and reachable actions',async({page})=>{
+    await page.setViewportSize({width:900,height:700});
+    const opener=page.locator('#opener');await opener.focus();
+    await page.evaluate(variant=>{
+      window.host=window.mountModalHost(document.body);
+      window.handle=window.host.service.open({
+        title:'Resizable window',
+        ...(variant==='dialog'?{}:{side:variant,size:'520px'}),
+        render(body){
+          const field=document.createElement('input');
+          field.setAttribute('aria-label','Draft');
+          body.append(field);
+          for(let index=0;index<30;index++){
+            const item=document.createElement('p');item.textContent='Content section '+(index+1);body.append(item);
+          }
+        },
+        renderFooter(footer,context){
+          const done=document.createElement('button');done.textContent='Save';
+          done.onclick=()=>context.close('saved');footer.append(done);
+        },
+      });
+    },variant);
+    const dialog=page.getByRole('dialog',{name:'Resizable window'});
+    const panel=dialog.locator('.palm-ui-dialog__panel');
+    const field=dialog.getByRole('textbox',{name:'Draft'});
+    const close=dialog.getByRole('button',{name:'Close dialog'});
+    const save=dialog.getByRole('button',{name:'Save'});
+    await expect(dialog).toHaveAttribute('data-state','open');
+    await expect(field).toBeFocused();
+    await field.fill('Preserve this draft');
+    const originalField=await field.elementHandle();
+    try{
+      for(const viewport of [{width:320,height:480},{width:900,height:700}]){
+        await page.setViewportSize(viewport);
+        await expect.poll(async()=>{
+          const box=await panel.boundingBox();
+          if(!box||box.x< -1||box.y< -1||box.x+box.width>viewport.width+1||box.y+box.height>viewport.height+1)return false;
+          if(variant==='dialog')return true;
+          // Physical edges must stay anchored. Compare literal requested size
+          // to the current viewport, not a computed CSS variable.
+          const near=(a,b)=>Math.abs(a-b)<=1;
+          if(variant==='left'||variant==='right'){
+            const width=Math.min(520,viewport.width);
+            return near(box.width,width)&&near(box.height,viewport.height)&&near(box.y,0)&&near(box.x,variant==='left'?0:viewport.width-width);
+          }
+          const height=Math.min(520,viewport.height);
+          return near(box.width,viewport.width)&&near(box.height,height)&&near(box.x,0)&&near(box.y,variant==='top'?0:viewport.height-height);
+        }).toBe(true);
+        await expect(page.locator('dialog:modal')).toHaveCount(1);
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue('Preserve this draft');
+        expect(await field.evaluate((node,initial)=>node===initial,originalField)).toBe(true);
+        await expect(close).toBeInViewport();
+        await expect(save).toBeInViewport();
+      }
+      await page.setViewportSize({width:320,height:480});
+      await expect(save).toBeInViewport();
+      await save.click();
+      expect(await page.evaluate(()=>window.handle.closed)).toEqual({reason:'programmatic',value:'saved'});
+      await expect(dialog).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+    }finally{
+      await originalField.dispose();
+      await page.evaluate(()=>window.host.destroy());
+    }
+  });
+}
