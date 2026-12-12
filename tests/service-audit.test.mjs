@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createModalService } from '../dist/index.js';
+
+test('focus routes to the specific live host entry, never detached or settled controls', () => {
+  const service=createModalService(), release=service.host(), calls=[];
+  try {
+    const a=service.open({title:'A'}), b=service.open({title:'B'});
+    a.focus();
+    assert.deepEqual(calls,[]);
+    service.attach(a.id,{close:async()=>true,focus:()=>calls.push('A')});
+    service.attach(b.id,{close:async()=>true,focus:()=>calls.push('B')});
+    b.focus(); a.focus();
+    assert.deepEqual(calls,['B','A']);
+    service.attach(a.id,undefined); a.focus();
+    assert.deepEqual(calls,['B','A']);
+    service.finish(b.id,'programmatic'); b.focus();
+    assert.deepEqual(calls,['B','A']);
+  } finally {release();service.dispose();}
+});
+test('published option records cannot be changed through the consumer snapshot before or after update', () => {
+  const service=createModalService();
+  try {
+    const handle=service.open({title:'Initial'});
+    const first=service.getSnapshot();
+    Reflect.set(first[0].options,'title','External mutation');
+    assert.equal(first[0].options.title,'Initial');
+    assert.equal(service.getSnapshot()[0].options.title,'Initial');
+    handle.update({title:'Updated'});
+    const second=service.getSnapshot();
+    Reflect.set(second[0].options,'title','External mutation');
+    assert.equal(second[0].options.title,'Updated');
+    assert.equal(service.getSnapshot()[0].options.title,'Updated');
+    assert.equal(first[0].options.title,'Initial');
+  } finally {service.dispose();}
+});
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('native completion during a pending programmatic request never publishes its proposed value', async () => {
+  const service = createModalService(), release = service.host();
+  const gate = deferred(), entered = deferred();
+  try {
+    const handle = service.open({ title: 'Pending' });
+    const value = { result: 42 };
+    service.attach(handle.id, {
+      close() { entered.resolve(); return gate.promise; },
+      focus() {},
+    });
+    const request = handle.close(value);
+    await entered.promise;
+    service.finish(handle.id, 'native');
+    assert.deepEqual(await handle.closed, { reason: 'native', value: undefined });
+    assert.equal(await request, false);
+    gate.resolve(true);
+    await turn();
+    assert.deepEqual(service.getSnapshot(), []);
+    assert.deepEqual(await handle.closed, { reason: 'native', value: undefined });
+  } finally { gate.resolve(false); release(); service.dispose(); }
+});
+
+test('non-programmatic completion after acceptance never returns the accepted proposed value', async () => {
+  const service = createModalService(), release = service.host();
+  try {
+    const handle = service.open({ title: 'Accepted' });
+    service.attach(handle.id, { close: async () => true, focus() {} });
+    assert.equal(await handle.close('proposed'), true);
+    assert.equal(service.getSnapshot()[0].id, handle.id);
+    service.finish(handle.id, 'escape');
+    assert.deepEqual(await handle.closed, { reason: 'escape', value: undefined });
+    assert.deepEqual(service.getSnapshot(), []);
+  } finally { release(); service.dispose(); }
+});
+
+test('published stack snapshots cannot be replaced or reordered by a consumer', () => {
+  const service = createModalService();
+  try {
+    const a = service.open({ title: 'A' });
+    const b = service.open({ title: 'B' });
+    const snapshot = service.getSnapshot();
+    Reflect.set(snapshot, '0', snapshot[1]);
+    Reflect.set(snapshot, 'length', 0);
+    assert.deepEqual(snapshot.map(entry => entry.id), [a.id, b.id]);
+    assert.deepEqual(service.getSnapshot().map(entry => entry.id), [a.id, b.id]);
+    assert.equal(b.update({ title: 'Updated' }), true);
+    assert.deepEqual(snapshot.map(entry => entry.options.title), ['A', 'B']);
+    assert.deepEqual(service.getSnapshot().map(entry => entry.options.title), ['A', 'Updated']);
+  } finally { service.dispose(); }
+});
+
+test('published entry identities and option references cannot be replaced by a consumer', () => {
+  const service = createModalService();
+  try {
+    const handle = service.open({ title: 'Initial' });
+    const original = service.getSnapshot()[0];
+    Reflect.set(original, 'id', 'other');
+    Reflect.set(original, 'options', { title: 'External' });
+    assert.equal(original.id, handle.id);
+    assert.equal(original.options.title, 'Initial');
+    assert.equal(handle.update({ title: 'Updated' }), true);
+    const updated = service.getSnapshot()[0];
+    Reflect.set(updated, 'id', 'other');
+    Reflect.set(updated, 'options', { title: 'External' });
+    assert.equal(updated.id, handle.id);
+    assert.equal(updated.options.title, 'Updated');
+    assert.equal(original.options.title, 'Initial');
+  } finally { service.dispose(); }
+});
+
+test('renderer-facing close shares the hosted request and preserves its first value until finish', async () => {
+  const service = createModalService(), release = service.host();
+  const entered = deferred(), gate = deferred();
+  let calls = 0;
+  try {
+    const handle = service.open({ title: 'Renderer' });
+    service.attach(handle.id, {
+      close() { calls++; entered.resolve(); return gate.promise; },
+      focus() {},
+    });
+    const request = service.close(handle.id, 'renderer value');
+    const later = handle.close('later value');
+    assert.equal(request, later);
+    await entered.promise;
+    assert.equal(calls, 1);
+    gate.resolve(true);
+    assert.equal(await request, true);
+    assert.equal(service.getSnapshot()[0].id, handle.id);
+    service.finish(handle.id, 'programmatic');
+    assert.deepEqual(await handle.closed, { reason: 'programmatic', value: 'renderer value' });
+  } finally { gate.resolve(false); release(); service.dispose(); }
+});
+
+test('two service instances own independent stacks and host lifetimes', async () => {
+  const a = createModalService(), b = createModalService();
+  const releaseA = a.host(), releaseB = b.host();
+  try {
+    const first = a.open({ title: 'A' }), second = b.open({ title: 'B' });
+    assert.deepEqual(a.getSnapshot().map(entry => entry.options.title), ['A']);
+    assert.deepEqual(b.getSnapshot().map(entry => entry.options.title), ['B']);
+    releaseA();
+    assert.deepEqual(await first.closed, { reason: 'dispose', value: undefined });
+    assert.deepEqual(a.getSnapshot(), []);
+    assert.equal(second.update({ title: 'B updated' }), true);
+    assert.deepEqual(b.getSnapshot().map(entry => entry.options.title), ['B updated']);
+    assert.equal(await second.close(17), true);
+    assert.deepEqual(await second.closed, { reason: 'programmatic', value: 17 });
+  } finally { releaseA(); releaseB(); a.dispose(); b.dispose(); }
+});
