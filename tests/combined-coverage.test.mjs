@@ -36,9 +36,11 @@ test('combined counters cover complementary branches without losing a completely
   const probe = summary.modules.find(row => row.file === 'dist/probe.js');
   const missing = summary.modules.find(row => row.file === 'dist/unobserved.js');
   assert.deepEqual([probe.branches.covered, probe.branches.total], [2, 2]);
-  assert.deepEqual([probe.lines.covered, probe.lines.total], [3, 3]);
+  // Istanbul line coverage uses statement start lines. Both the if and its
+  // first return occupy line 2; the other return occupies line 3.
+  assert.deepEqual([probe.lines.covered, probe.lines.total], [2, 2]);
   assert.deepEqual([missing.lines.covered, missing.lines.total], [0, 1]);
-  assert.deepEqual([summary.lines.covered, summary.lines.total], [3, 4]);
+  assert.deepEqual([summary.lines.covered, summary.lines.total], [2, 3]);
   assert.deepEqual(summary.unobservedModules, ['dist/unobserved.js']);
   assert.deepEqual(summary.captures, { node: 1, browser: 1 });
   assert.deepEqual(Object.values(coverage['dist/probe.js'].b), [[1, 1]]);
