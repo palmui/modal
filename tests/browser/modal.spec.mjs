@@ -374,3 +374,108 @@ test('dialog accepts composed initial focus and close action inside an open shad
  });
  expect(result).toEqual({focused:true,closed:true});
 });
+
+test('mount rejects an already open native dialog without taking ownership', async ({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {mountDialog}=await import('/dist/index.js');
+    const a=window.create();a.binding.destroy();
+    a.dialog.show();
+    let rejected=false;
+    try{const unexpected=mountDialog(a.dialog);unexpected.destroy();}
+    catch(error){rejected=error instanceof Error;}
+    const unchanged=a.dialog.open&&!a.dialog.hasAttribute('aria-modal');
+    a.dialog.close();
+    const binding=mountDialog(a.dialog);
+    try{
+      await binding.controller.open();
+      return {rejected,unchanged,modal:a.dialog.matches(':modal')};
+    }finally{binding.destroy();a.dialog.remove();}
+  });
+  expect(result).toEqual({rejected:true,unchanged:true,modal:true});
+});
+
+test('duplicate binding is rejected and the original binding remains usable',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {mountDialog}=await import('/dist/index.js');
+    const a=window.create();
+    try{
+      let rejected=false;
+      try{const unexpected=mountDialog(a.dialog);unexpected.destroy();}
+      catch(error){rejected=error instanceof Error;}
+      await a.controller.open();
+      return {rejected,modal:a.dialog.matches(':modal'),owner:a.binding.controller===a.controller};
+    }finally{a.binding.destroy();a.dialog.remove();}
+  });
+  expect(result).toEqual({rejected:true,modal:true,owner:true});
+});
+
+test('mount rejects a panel belonging to a nested dialog and leaves valid markup mountable',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {mountDialog}=await import('/dist/index.js');
+    const a=window.create(),b=window.create({},a.panel);
+    b.binding.destroy();a.binding.destroy();
+    let rejected=false;
+    try{const unexpected=mountDialog(a.dialog,{panel:b.panel});unexpected.destroy();}
+    catch(error){rejected=error instanceof Error;}
+    const unchanged=!a.dialog.hasAttribute('aria-modal')&&!b.panel.hasAttribute('tabindex');
+    const valid=mountDialog(a.dialog,{panel:a.panel});
+    try{await valid.controller.open();return {rejected,unchanged,modal:a.dialog.matches(':modal')};}
+    finally{valid.destroy();a.dialog.remove();}
+  });
+  expect(result).toEqual({rejected:true,unchanged:true,modal:true});
+});
+
+test('destroy restores caller-owned attributes with their original values',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {mountDialog}=await import('/dist/index.js');
+    const a=window.create();a.binding.destroy();
+    a.dialog.setAttribute('aria-modal','false');
+    a.dialog.setAttribute('data-state','caller-state');
+    a.panel.setAttribute('aria-busy','true');
+    a.panel.setAttribute('tabindex','0');
+    const binding=mountDialog(a.dialog);
+    await binding.controller.open();
+    binding.destroy();binding.destroy();
+    const result={modal:a.dialog.getAttribute('aria-modal'),state:a.dialog.getAttribute('data-state'),
+      busy:a.panel.getAttribute('aria-busy'),tabindex:a.panel.getAttribute('tabindex'),open:a.dialog.open};
+    a.dialog.remove();return result;
+  });
+  expect(result).toEqual({modal:'false',state:'caller-state',busy:'true',tabindex:'0',open:false});
+});
+
+test('lockScroll updates release only the owning layer and restore original inline values',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    document.body.style.setProperty('overflow-y','scroll','important');
+    const a=window.create(),b=window.create({lockScroll:false});
+    const locks=[];
+    const state=()=>locks.push(document.body.style.getPropertyValue('overflow-y'));
+    try{
+      await a.controller.open();await b.controller.open();state();
+      a.binding.update({lockScroll:false});state();
+      b.binding.update({lockScroll:true});state();
+      a.binding.update({lockScroll:true});state();
+      b.binding.update({lockScroll:false});state();
+      a.binding.destroy();state();
+      b.binding.destroy();state();
+      return {locks,priority:document.body.style.getPropertyPriority('overflow-y')};
+    }finally{b.binding.destroy();a.binding.destroy();b.dialog.remove();a.dialog.remove();}
+  });
+  expect(result).toEqual({locks:['hidden','scroll','hidden','hidden','hidden','scroll','scroll'],priority:'important'});
+});
+
+for(const mode of ['invalid selector','disabled','hidden','outside']){
+  test('initial focus safely falls back to the panel for '+mode,async({page})=>{
+    await page.evaluate(async mode=>{
+      let a;
+      const initialFocus=mode==='invalid selector'?'[':()=>mode==='outside'?document.getElementById('opener'):a.input;
+      a=window.create({initialFocus});window.a=a;
+      if(mode==='disabled')a.input.disabled=true;
+      if(mode==='hidden')a.input.hidden=true;
+      await a.controller.open();
+    },mode);
+    const dialog=page.locator('#dialog-1');
+    await expect(dialog).toHaveAttribute('data-state','open');
+    await expect(dialog.locator('section')).toBeFocused();
+    await page.evaluate(()=>window.a.binding.destroy());
+  });
+}
