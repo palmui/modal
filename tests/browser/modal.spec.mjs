@@ -533,3 +533,51 @@ test('composing Escape and an already handled Escape do not request dismissal',a
   await expect(page.locator('#dialog-1')).not.toHaveAttribute('open','');
   expect(await page.evaluate(()=>window.guardReasons)).toEqual(['escape']);
 });
+
+test('host accessible name, description and close label follow option updates and removal',async({page})=>{
+  await page.evaluate(()=>{
+    window.host=window.mountModalHost(document.body);
+    window.handle=window.host.service.open({title:'Original',description:'Original description',closeLabel:'Dismiss original'});
+  });
+  const dialog=page.locator('dialog');
+  await expect(dialog).toHaveAccessibleName('Original');
+  await expect(dialog).toHaveAccessibleDescription('Original description');
+  await expect(dialog.getByRole('button',{name:'Dismiss original'})).toBeVisible();
+  await page.evaluate(()=>window.handle.update({title:'Updated',description:'Updated description',closeLabel:'Dismiss updated'}));
+  await expect(dialog).toHaveAccessibleName('Updated');
+  await expect(dialog).toHaveAccessibleDescription('Updated description');
+  await expect(dialog.getByRole('button',{name:'Dismiss updated'})).toBeVisible();
+  await page.evaluate(()=>window.handle.update({description:undefined,closeLabel:undefined}));
+  await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/);
+  await expect(dialog).toHaveAccessibleDescription('');
+  await expect(dialog.getByRole('button',{name:'Close dialog'})).toBeVisible();
+  await dialog.getByRole('button',{name:'Close dialog'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>window.handle.closed)).toEqual({reason:'button',value:undefined});
+});
+
+for(const side of ['left','right','top','bottom']){
+  test('drawer '+side+' has the requested geometry and clamps oversized panels to the viewport',async({page})=>{
+    await page.setViewportSize({width:390,height:640});
+    await page.evaluate(side=>{
+      window.host=window.mountModalHost(document.body);
+      window.handle=window.host.service.open({title:'Drawer '+side,side,size:'180px'});
+    },side);
+    const dialog=page.locator('dialog'),panel=dialog.locator('.palm-ui-dialog__panel');
+    await expect(dialog).toHaveAttribute('data-state','open');
+    await expect(page.locator('dialog:modal')).toHaveCount(1);
+    const vertical=side==='top'||side==='bottom';
+    const expected=vertical?{x:0,y:side==='top'?0:460,width:390,height:180}:{x:side==='left'?0:210,y:0,width:180,height:640};
+    const near=(actual,expected)=>Math.abs(actual-expected)<=1;
+    const small=await panel.boundingBox();
+    expect(small).not.toBeNull();
+    for(const key of ['x','y','width','height'])expect(near(small[key],expected[key]),key).toBe(true);
+    await page.evaluate(()=>window.handle.update({size:'1000px'}));
+    await expect.poll(async()=>{
+      const box=await panel.boundingBox();
+      return box&&near(box.x,0)&&near(box.y,0)&&near(box.width,390)&&near(box.height,640);
+    }).toBeTruthy();
+    await page.evaluate(()=>window.host.destroy());
+    await expect(dialog).toHaveCount(0);
+  });
+}
