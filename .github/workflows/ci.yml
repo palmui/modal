@@ -66,6 +66,16 @@ jobs:
           path: test-results/**
           retention-days: 7
           if-no-files-found: ignore
+      - name: Measure compatible combined coverage
+        run: npm run test:combined-coverage
+      - name: Upload combined coverage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modal-combined-coverage
+          path: coverage/combined/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify packaged API
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"

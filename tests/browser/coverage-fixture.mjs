@@ -1,9 +1,25 @@
 import { test as base, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export { expect };
 export const test = base.extend({
   coverageCapture: [async ({ page, browserName }, use, info) => {
+    if (process.env.PALMUI_COMBINED_RUN) {
+      if (browserName !== 'chromium') throw new Error('Combined coverage requires Chromium');
+      try { await use(); }
+      finally {
+        const data = await page.evaluate(() => ({
+          coverage: globalThis.__palmuiModalCoverage ?? {},
+          sources: globalThis.__palmuiModalSources ?? {},
+        }));
+        if (!/^[a-zA-Z0-9_-]+$/.test(info.testId)) throw new Error('Invalid combined browser test ID');
+        await writeFile(join(process.env.PALMUI_COMBINED_BROWSER_DIR, info.testId + '.json'), JSON.stringify({
+          runId: process.env.PALMUI_COMBINED_RUN, lane: 'browser', id: info.testId, ...data,
+        }), { flag: 'wx' });
+      }
+      return;
+    }
     if (process.env.PALMUI_BROWSER_COVERAGE !== '1') {
       await use();
       return;
