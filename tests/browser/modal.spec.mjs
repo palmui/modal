@@ -817,7 +817,13 @@ test('forced-colors preserves visible close focus and dialog border',async({page
   test.skip(browserName==='webkit'&&!active,'This WebKit build cannot emulate forced-colors; no acceptance credit.');
   expect(active).toBe(true);
   await page.locator('#opener').focus();
-  await page.evaluate(async()=>{window.a=window.create();await window.a.controller.open();});
+  // The generic fixture intentionally uses an unstyled data-modal-close
+  // button. Exercise the documented styled close-control contract here.
+  await page.evaluate(async()=>{
+    window.a=window.create();
+    window.a.close.classList.add('palm-ui-dialog__close');
+    await window.a.controller.open();
+  });
   const dialog=page.locator('#dialog-1'),panel=dialog.locator('section'),close=dialog.getByRole('button',{name:'Close',exact:true});
   await expect(dialog).toHaveAttribute('data-state','open');
   await expect(dialog.locator('input')).toBeFocused();
