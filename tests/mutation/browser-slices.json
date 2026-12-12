@@ -1,0 +1,8 @@
+{
+  "dom": {
+    "mode": "control-line"
+  },
+  "host": {
+    "mode": "control-line"
+  }
+}
