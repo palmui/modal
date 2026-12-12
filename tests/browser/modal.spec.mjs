@@ -991,3 +991,167 @@ for(const variant of ['dialog','left','right','top','bottom']){
     }
   });
 }
+
+test('a detached host container is rejected without acquiring the service',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createModalService,mountModalHost}=await import('/dist/index.js');
+    const service=createModalService(),container=document.createElement('div');
+    let rejected=false;
+    try{const invalid=mountModalHost(container,service);invalid.destroy();}
+    catch(error){rejected=error instanceof Error;}
+    document.body.append(container);
+    const host=mountModalHost(container,service);
+    try{
+      const handle=service.open({title:'Recovery'});
+      const visible=!!container.querySelector('dialog:modal');
+      await handle.close(42);
+      return {rejected,visible,result:await handle.closed,remaining:container.querySelectorAll('dialog').length};
+    }finally{host.destroy();service.dispose();container.remove();}
+  });
+  expect(result).toEqual({rejected:true,visible:true,result:{reason:'programmatic',value:42},remaining:0});
+});
+
+for(const part of ['body','footer']){
+  test('initial '+part+' renderer failure settles the broken entry and preserves other windows',async({page})=>{
+    const result=await page.evaluate(async part=>{
+      const host=window.mountModalHost(document.body);
+      const errors=[],cleanups=[];
+      const existing=host.service.open({title:'Existing'});
+      const failure=new Error('initial '+part+' failure');
+      const broken=host.service.open({
+        title:'Broken',
+        render(container){
+          container.append('partial body');
+          if(part==='body')throw failure;
+          return ()=>cleanups.push('body');
+        },
+        renderFooter(footer){footer.append('partial footer');if(part==='footer')throw failure;},
+        onEvent(event){if(event.type==='error')errors.push(event.error===failure);},
+      });
+      try{
+        const brokenResult=await broken.closed;
+        const remaining=[...document.querySelectorAll('dialog:modal')].map(node=>node.getAttribute('aria-label'));
+        const locked=document.body.style.overflowY;
+        const next=host.service.open({title:'Recovered'});
+        await next.close(7);
+        const nextResult=await next.closed;
+        await existing.close();
+        await existing.closed;
+        return {brokenResult,remaining,locked,errors,cleanups,nextResult,dialogs:document.querySelectorAll('dialog').length,unlocked:document.body.style.overflowY};
+      }finally{host.destroy();}
+    },part);
+    expect(result).toEqual({
+      brokenResult:{reason:'dispose',value:undefined},remaining:['Existing'],locked:'hidden',errors:[true],
+      cleanups:part==='footer'?['body']:[],nextResult:{reason:'programmatic',value:7},dialogs:0,unlocked:'',
+    });
+  });
+}
+
+for(const part of ['body render','footer render','body cleanup','footer cleanup']){
+  test('failed '+part+' during an update disposes only the broken entry',async({page})=>{
+    const result=await page.evaluate(async part=>{
+      const host=window.mountModalHost(document.body);
+      const existing=host.service.open({title:'Existing'});
+      const failure=new Error(part),errors=[],cleanups=[];
+      const handle=host.service.open({
+        title:'Broken',
+        render(container){container.append('old body');return()=>{cleanups.push('body');if(part==='body cleanup')throw failure;};},
+        renderFooter(footer){footer.append('old footer');return()=>{cleanups.push('footer');if(part==='footer cleanup')throw failure;};},
+        onEvent(event){if(event.type==='error')errors.push(event.error===failure);},
+      });
+      try{
+        if(part.startsWith('body')){
+          handle.update({render(container){container.append('new body');if(part==='body render')throw failure;}});
+        }else{
+          handle.update({renderFooter(footer){footer.append('new footer');if(part==='footer render')throw failure;}});
+        }
+        const brokenResult=await handle.closed;
+        const remaining=[...document.querySelectorAll('dialog:modal')].map(node=>node.getAttribute('aria-label'));
+        const locked=document.body.style.overflowY;
+        await existing.close(11);
+        const existingResult=await existing.closed;
+        return {brokenResult,remaining,locked,errors,cleanups:cleanups.sort(),existingResult,dialogs:document.querySelectorAll('dialog').length,unlocked:document.body.style.overflowY};
+      }finally{host.destroy();}
+    },part);
+    expect(result).toEqual({
+      brokenResult:{reason:'dispose',value:undefined},remaining:['Existing'],locked:'hidden',errors:[true],
+      cleanups:['body','footer'],existingResult:{reason:'programmatic',value:11},dialogs:0,unlocked:'',
+    });
+  });
+}
+
+test('host teardown reports cleanup failure while settling every entry and releasing its service',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {createModalService,mountModalHost}=await import('/dist/index.js');
+    const service=createModalService(),host=mountModalHost(document.body,service);
+    const failure=new Error('cleanup'),cleanups=[];
+    const first=service.open({title:'First',render(){return()=>cleanups.push('first');}});
+    const second=service.open({title:'Second',render(){return()=>{cleanups.push('second');throw failure;};}});
+    let reported=false;
+    try{host.destroy();}catch(error){reported=error instanceof AggregateError&&error.errors.includes(failure);}
+    const results=await Promise.all([first.closed,second.closed]);
+    host.destroy();
+    const remaining=document.querySelectorAll('dialog').length,unlocked=document.body.style.overflowY;
+    const recovery=mountModalHost(document.body,service);
+    try{
+      const next=service.open({title:'Recovered'});
+      await next.close(7);
+      return {reported,cleanups,results,remaining,unlocked,recovered:await next.closed};
+    }finally{recovery.destroy();service.dispose();}
+  });
+  expect(result).toEqual({
+    reported:true,cleanups:['second','first'],results:[{reason:'dispose',value:undefined},{reason:'dispose',value:undefined}],
+    remaining:0,unlocked:'',recovered:{reason:'programmatic',value:7},
+  });
+});
+
+test('renderer cancellation honors the button guard and never proposes a value',async({page})=>{
+  await page.evaluate(()=>{
+    window.host=window.mountModalHost(document.body);
+    window.allowed=false;window.reasons=[];window.outcomes=[];
+    window.handle=window.host.service.open({
+      title:'Cancel renderer',
+      beforeClose({reason}){window.reasons.push(reason);return window.allowed;},
+      render(container,context){
+        const cancel=document.createElement('button');cancel.textContent='Cancel action';
+        cancel.onclick=()=>{void context.cancel().then(value=>window.outcomes.push(value));};
+        container.append(cancel);
+      },
+    });
+  });
+  const dialog=page.getByRole('dialog',{name:'Cancel renderer'}),cancel=dialog.getByRole('button',{name:'Cancel action'});
+  await expect(cancel).toBeVisible();
+  await cancel.click();
+  await expect.poll(()=>page.evaluate(()=>window.outcomes)).toEqual([false]);
+  await expect(page.locator('dialog:modal')).toHaveCount(1);
+  await page.evaluate(()=>{window.allowed=true;});
+  await cancel.click();
+  await expect.poll(()=>page.evaluate(()=>window.outcomes)).toEqual([false,true]);
+  expect(await page.evaluate(()=>window.handle.closed)).toEqual({reason:'button',value:undefined});
+  expect(await page.evaluate(()=>window.reasons)).toEqual(['button','button']);
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(()=>window.host.destroy());
+});
+
+test('replacing a body renderer with text releases it once and keeps literal content current',async({page})=>{
+  await page.evaluate(()=>{
+    window.host=window.mountModalHost(document.body);
+    window.cleanups=0;
+    window.handle=window.host.service.open({
+      title:'Replace',render(container){container.append('Rendered body');return()=>{window.cleanups++;};},
+    });
+  });
+  const dialog=page.getByRole('dialog',{name:'Replace'});
+  await expect(dialog).toContainText('Rendered body');
+  await page.evaluate(()=>window.handle.update({render:undefined,content:'Replacement body'}));
+  await expect(dialog).toContainText('Replacement body');
+  await expect(dialog).not.toContainText('Rendered body');
+  expect(await page.evaluate(()=>window.cleanups)).toBe(1);
+  await page.evaluate(()=>window.handle.update({content:'Second text'}));
+  await expect(dialog).toContainText('Second text');
+  await expect(dialog).not.toContainText('Replacement body');
+  await page.evaluate(()=>window.handle.close());
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>window.cleanups)).toBe(1);
+  await page.evaluate(()=>window.host.destroy());
+});
