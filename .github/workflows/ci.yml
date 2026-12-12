@@ -1,8 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [test-audit]
 permissions:
   contents: read
 jobs:
@@ -16,13 +15,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: palmui/core
-          ref: e448c392789bfbc3134b89ffef12686d9a1bda8c
+          ref: 043c9edbf1542377184c4e9ef47a11118b8ffa53
           path: .dependencies/core
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: palmui/tokens
-          ref: 1cf81476c9bd078bc2ac2c74eced886d48d061e4
+          ref: 865787d4d23585c1d89607b1fb5b64aa761fe7d1
           path: .dependencies/tokens
           persist-credentials: false
       - name: Pack independent dependencies
@@ -30,6 +29,17 @@ jobs:
           (cd .dependencies/core && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
           (cd .dependencies/tokens && npm pack --pack-destination "$RUNNER_TEMP")
       - run: npm install --ignore-scripts --no-save "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" "focus-trap@8.2.6"
+      - name: Record audit environment and verify dependency revisions
+        run: |
+          test "$(git -C .dependencies/core rev-parse HEAD)" = "043c9edbf1542377184c4e9ef47a11118b8ffa53"
+          test "$(git -C .dependencies/tokens rev-parse HEAD)" = "865787d4d23585c1d89607b1fb5b64aa761fe7d1"
+          git -C .dependencies/core rev-parse HEAD
+          git -C .dependencies/tokens rev-parse HEAD
+          node --version
+          npm --version
+          npm exec --no -- tsc --version
+          npm exec --no -- playwright --version
+          npm ls --depth=0
       - name: Run unit tests and report compiled module coverage
         run: npm run test:coverage
       - name: Install browser engines
