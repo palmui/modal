@@ -886,3 +886,38 @@ test.describe('emulated touch input',()=>{
     expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
   });
 });
+
+test('native modal escapes a transformed clipping ancestor and dismisses outside that ancestor',async({page})=>{
+  await page.setViewportSize({width:900,height:700});
+  const opener=page.locator('#opener');
+  await opener.focus();
+  await page.evaluate(async()=>{
+    const wrapper=document.createElement('div');
+    wrapper.id='transformed-wrapper';
+    Object.assign(wrapper.style,{
+      position:'fixed',left:'220px',top:'180px',width:'140px',height:'100px',
+      overflow:'hidden',transform:'scale(.75)',
+    });
+    document.body.append(wrapper);
+    window.a=window.create({},wrapper);
+    await window.a.controller.open();
+  });
+  const dialog=page.locator('#dialog-1'),panel=dialog.locator('section');
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  await expect(dialog).toHaveAttribute('data-state','open');
+  await expect(dialog.locator('input')).toBeFocused();
+  const box=await dialog.boundingBox();expect(box).not.toBeNull();
+  for(const [key,value] of Object.entries({x:0,y:0,width:900,height:700})){
+    expect(Math.abs(box[key]-value),key).toBeLessThanOrEqual(1);
+  }
+  const panelBox=await panel.boundingBox();expect(panelBox).not.toBeNull();
+  expect(panelBox.width).toBeGreaterThan(140);
+  expect(await dialog.evaluate(node=>node.parentElement.id)).toBe('transformed-wrapper');
+  expect(await page.evaluate(()=>document.elementFromPoint(2,2)===window.a.dialog)).toBe(true);
+  await page.mouse.click(2,2);
+  await expect(dialog).not.toHaveAttribute('open','');
+  await expect(opener).toBeFocused();
+  expect(await page.evaluate(()=>window.a.events.at(-1))).toEqual({type:'after-close',reason:'backdrop'});
+  await page.evaluate(()=>window.a.binding.destroy());
+  expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+});
