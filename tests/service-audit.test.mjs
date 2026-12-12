@@ -209,3 +209,96 @@ test('disposed service cannot acquire a new host',()=>{
   service.dispose();
   assert.throws(()=>service.host(),/disposed/);
 });
+
+test('an empty service starts empty and empty host release does not publish a change',async()=>{
+  const service=createModalService();
+  const original=service.getSnapshot(),snapshots=[];
+  const unsubscribe=service.subscribe(()=>snapshots.push(service.getSnapshot()));
+  try{
+    assert.deepEqual(original,[]);
+    assert.equal(await service.closeAll(),true);
+    const release=service.host();
+    release();release();
+    assert.equal(service.getSnapshot(),original);
+    assert.deepEqual(snapshots,[]);
+  }finally{unsubscribe();service.dispose();}
+});
+
+test('finishing and attaching unknown entries do not disturb a live entry',async()=>{
+  const service=createModalService(),release=service.host(),calls=[];
+  try{
+    const handle=service.open({title:'Live'});
+    service.attach(handle.id,{close:async()=>true,focus:()=>calls.push('live')});
+    const snapshot=service.getSnapshot(),changes=[];
+    const stop=service.subscribe(()=>changes.push(service.getSnapshot()));
+    try{
+      service.attach('unknown',{close:async()=>true,focus:()=>calls.push('unknown')});
+      service.finish('unknown','native');
+      assert.equal(service.getSnapshot(),snapshot);
+      assert.deepEqual(changes,[]);
+      handle.focus();
+      assert.deepEqual(calls,['live']);
+      await handle.close(42);
+      service.finish(handle.id,'programmatic');
+      assert.deepEqual(await handle.closed,{reason:'programmatic',value:42});
+      service.finish(handle.id,'native');
+      service.attach(handle.id,undefined);
+      assert.equal(changes.length,1);
+      assert.deepEqual(service.getSnapshot(),[]);
+    }finally{stop();}
+  }finally{release();service.dispose();}
+});
+
+test('a stale release callback cannot release a replacement host',async()=>{
+  const service=createModalService(),first=service.host();
+  try{
+    const old=service.open({title:'Old'});
+    first();
+    assert.deepEqual(await old.closed,{reason:'dispose',value:undefined});
+    const current=service.host();
+    try{
+      const handle=service.open({title:'Replacement'});
+      const snapshot=service.getSnapshot();
+      let settled=false;
+      void handle.closed.then(()=>{settled=true;});
+      first();
+      await turn();
+      assert.equal(service.getSnapshot(),snapshot);
+      assert.equal(settled,false);
+      assert.throws(()=>service.host(),/host/);
+      assert.equal(await handle.close(17),true);
+      assert.deepEqual(await handle.closed,{reason:'programmatic',value:17});
+    }finally{current();}
+  }finally{first();service.dispose();}
+});
+
+test('a modern cancel request cannot be acknowledged by unrelated programmatic settlement',async()=>{
+  const service=createModalService(),release=service.host();
+  const entered=deferred(),gate=deferred();
+  try{
+    const handle=service.open({title:'Modern'});
+    service.attach(handle.id,{
+      close:async()=>{assert.fail('cancel must use requestClose');},
+      requestClose(reason){entered.resolve(reason);return gate.promise;},
+      focus(){},
+    });
+    const request=service.cancel(handle.id);
+    assert.equal(await entered.promise,'button');
+    service.finish(handle.id,'programmatic');
+    assert.equal(await request,false);
+    assert.deepEqual(await handle.closed,{reason:'programmatic',value:undefined});
+  }finally{gate.resolve(false);release();service.dispose();}
+});
+
+test('a vetoed programmatic result is discarded before independent programmatic settlement',async()=>{
+  const service=createModalService(),release=service.host();
+  try{
+    const handle=service.open({title:'Vetoed'});
+    service.attach(handle.id,{close:async()=>false,focus(){}});
+    assert.equal(await handle.close('obsolete'),false);
+    assert.equal(service.getSnapshot()[0].id,handle.id);
+    service.finish(handle.id,'programmatic');
+    assert.deepEqual(await handle.closed,{reason:'programmatic',value:undefined});
+    assert.deepEqual(service.getSnapshot(),[]);
+  }finally{release();service.dispose();}
+});
