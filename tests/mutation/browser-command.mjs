@@ -14,6 +14,7 @@ if (calibration && !Object.hasOwn(names, calibration)) throw new Error('Unknown 
 const dir = mkdtempSync(join(tmpdir(), 'modal-mutation-browser-'));
 const report = join(dir, 'playwright.json');
 const env = { ...process.env, CI: 'true', PALMUI_BROWSER_COVERAGE: '0',
+  PALMUI_BROWSER_MUTATION: '1',
   PLAYWRIGHT_JSON_OUTPUT_FILE: report };
 delete env.PALMUI_COMBINED_RUN;
 const args = [require.resolve('@playwright/test/cli'), 'test',

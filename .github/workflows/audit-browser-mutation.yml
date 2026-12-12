@@ -52,7 +52,8 @@ jobs:
         run: |
           work="$RUNNER_TEMP/modal-browser-mutation"
           mkdir -p "$work/dist" "$work/tests" "$work/reports"
-          cp dist/*.js "$work/dist/"
+          cp -r dist/. "$work/dist/"
+          cp -r src "$work/"
           cp -r tests/browser "$work/tests/"
           cp -r styles "$work/"
           cp playwright.config.mjs "$work/"

@@ -5,6 +5,19 @@ import { join } from 'node:path';
 export { expect };
 export const test = base.extend({
   coverageCapture: [async ({ page, browserName }, use, info) => {
+    if (process.env.PALMUI_BROWSER_MUTATION === '1') {
+      // Stryker's command runner supplies an ID to the Node process.
+      // Transfer the same ID into each browser realm before importing dist.
+      // Behavioral tests never read the mutation namespace.
+      const id = process.env.__STRYKER_ACTIVE_MUTANT__ ?? null;
+      if (id !== null && !/^\d+$/.test(id)) throw new Error('Invalid Stryker mutant identity');
+      await page.addInitScript(activeMutant => {
+        globalThis.__stryker__ ??= {};
+        globalThis.__stryker__.activeMutant = activeMutant;
+      }, id);
+      await use();
+      return;
+    }
     if (process.env.PALMUI_COMBINED_RUN) {
       if (browserName !== 'chromium') throw new Error('Combined coverage requires Chromium');
       try { await use(); }
