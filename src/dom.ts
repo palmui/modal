@@ -173,6 +173,8 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
     return true;
   }
   function hide(restoreFocus: boolean) {
+    // Either owner may opt out; presentation updates must also work with a supplied controller.
+    const shouldRestoreFocus = restoreFocus && options.returnFocus !== false;
     pointer = undefined;
     closeChildren();
     if (!active && !dialog.open) return;
@@ -193,11 +195,11 @@ export function mountDialog(dialog: HTMLDialogElement, initial: DialogMountOptio
     const next = group.stack.at(-1);
     if (wasTop) {
       attempt(() => next?.activate());
-      if (restoreFocus && savedOpener && available(savedOpener) && (!next || composedContains(next.dialog, savedOpener))) {
+      if (shouldRestoreFocus && savedOpener && available(savedOpener) && (!next || composedContains(next.dialog, savedOpener))) {
         if (treeActive(savedOpener) !== savedOpener) attempt(() => savedOpener.focus({ preventScroll: true }));
       } else if (next && !composedContains(next.dialog, treeActive(next.dialog))) {
         attempt(() => next.focus());
-      } else if (!restoreFocus && !next && savedOpener && savedOpener === treeActive(savedOpener)) {
+      } else if (!shouldRestoreFocus && !next && savedOpener && savedOpener === treeActive(savedOpener)) {
         attempt(() => savedOpener?.blur());
       }
     } else if (next && next === previousTop && !composedContains(next.dialog, treeActive(next.dialog))) {
