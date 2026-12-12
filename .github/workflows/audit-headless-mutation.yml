@@ -1,0 +1,104 @@
+name: Audit headless mutation
+on:
+  push:
+    branches: [test-audit]
+    paths:
+      - '.github/workflows/audit-headless-mutation.yml'
+      - 'tests/mutation/**'
+      - 'src/**'
+      - 'tests/controller*.test.mjs'
+      - 'tests/service*.test.mjs'
+      - 'package.json'
+      - 'tsconfig.json'
+permissions:
+  contents: read
+env:
+  CORE_SHA: 043c9edbf1542377184c4e9ef47a11118b8ffa53
+  TOKENS_SHA: 865787d4d23585c1d89607b1fb5b64aa761fe7d1
+jobs:
+  mutation:
+    name: Headless mutation (${{ matrix.scope }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [controller, service]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/core
+          ref: ${{ env.CORE_SHA }}
+          path: .dependencies/core
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/tokens
+          ref: ${{ env.TOKENS_SHA }}
+          path: .dependencies/tokens
+          persist-credentials: false
+      - name: Build exact audited source
+        run: |
+          test "$(git -C .dependencies/core rev-parse HEAD)" = "$CORE_SHA"
+          test "$(git -C .dependencies/tokens rev-parse HEAD)" = "$TOKENS_SHA"
+          (cd .dependencies/core && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
+          (cd .dependencies/tokens && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
+          npm install --ignore-scripts --no-save "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" focus-trap@8.2.6 tabbable@6.5.3
+          node --version
+          npm --version
+          npx --no-install tsc --version
+          npm run build
+      - name: Prepare isolated mutation project
+        env:
+          AUDIT_SCOPE: ${{ matrix.scope }}
+        run: |
+          work="$RUNNER_TEMP/modal-mutation"
+          mkdir -p "$work/dist" "$work/tests" "$work/reports"
+          cp dist/*.js "$work/dist/"
+          cp tests/controller*.test.mjs tests/service*.test.mjs "$work/tests/"
+          cp "tests/mutation/$AUDIT_SCOPE.json" "$work/stryker.config.json"
+          cp tests/mutation/verify-headless-activation.mjs "$work/"
+          cd "$work"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          npm install --ignore-scripts --save-exact @stryker-mutator/core@10.1.1 "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" focus-trap@8.2.6 tabbable@6.5.3
+          ./node_modules/.bin/stryker --version
+          npm ls --depth=0
+          sha256sum dist/*.js > baseline-sha256.txt
+          sha256sum "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" > dependencies-sha256.txt
+          printf '%s\n' "$GITHUB_SHA" > audit-sha.txt
+      - name: Verify ordinary headless baseline
+        run: |
+          cd "$RUNNER_TEMP/modal-mutation"
+          node --test --test-concurrency=1 tests/controller*.test.mjs tests/service*.test.mjs
+          sha256sum -c baseline-sha256.txt
+      - name: Calibrate real mutant activation
+        env:
+          AUDIT_SCOPE: ${{ matrix.scope }}
+        run: |
+          cd "$RUNNER_TEMP/modal-mutation"
+          node verify-headless-activation.mjs "$AUDIT_SCOPE"
+          sha256sum -c baseline-sha256.txt
+      - name: Run unrestricted headless profile
+        run: |
+          cd "$RUNNER_TEMP/modal-mutation"
+          ./node_modules/.bin/stryker run stryker.config.json
+          sha256sum -c baseline-sha256.txt
+      - name: Archive raw mutation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modal-mutation-${{ matrix.scope }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/modal-mutation/reports/
+            ${{ runner.temp }}/modal-mutation/package-lock.json
+            ${{ runner.temp }}/modal-mutation/baseline-sha256.txt
+            ${{ runner.temp }}/modal-mutation/dependencies-sha256.txt
+            ${{ runner.temp }}/modal-mutation/audit-sha.txt
+          if-no-files-found: warn
+          retention-days: 7
