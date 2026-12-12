@@ -119,20 +119,53 @@ test('repeated vetoes do not retain settlement abort listeners', async () => {
   const service = createModalService();
   const release = service.host();
   const handle = service.open({ title: 'Veto' });
-  let signal;
+  const observed = new Set();
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'addEventListener');
+  // Supplement the public behavior checks with resource instrumentation at the
+  // existing AbortSignal seam. Inspect all observed signals, not just the last.
   const add = AbortSignal.prototype.addEventListener;
-  AbortSignal.prototype.addEventListener = function (...args) {
-    if (args[0] === 'abort') signal = this;
-    return add.apply(this, args);
-  };
+  Object.defineProperty(AbortSignal.prototype, 'addEventListener', {
+    configurable: true, writable: true,
+    value: function (...args) {
+      if (args[0] === 'abort') observed.add(this);
+      return add.apply(this, args);
+    },
+  });
+  let calls = 0, allow = false, settled = false;
+  void handle.closed.then(() => { settled = true; });
   try {
-    service.attach(handle.id, { close: async () => false, focus() {} });
+    service.attach(handle.id, {
+      close: async () => { calls++; return allow; },
+      focus() {},
+    });
     for (let i = 0; i < 30; i++) {
       assert.equal(await handle.close(i), false);
-      assert.ok(signal);
-      assert.equal(getEventListeners(signal, 'abort').length, 0);
+      assert.equal(calls, i + 1);
+      assert.equal(settled, false);
+      assert.deepEqual(service.getSnapshot().map(entry => entry.id), [handle.id]);
+      for (const signal of observed) {
+        assert.equal(getEventListeners(signal, 'abort').length, 0, 'settled veto retains an abort listener');
+      }
     }
-  } finally { AbortSignal.prototype.addEventListener = add; release(); }
+    assert.ok(observed.size > 0, 'resource instrumentation must observe the current settlement mechanism');
+    allow = true;
+    const value = { result: 42 };
+    assert.equal(await handle.close(value), true);
+    assert.equal(settled, false);
+    assert.equal(calls, 31);
+    service.finish(handle.id, 'programmatic');
+    const result = await handle.closed;
+    assert.equal(result.reason, 'programmatic');
+    assert.equal(result.value, value);
+    assert.deepEqual(service.getSnapshot(), []);
+    for (const signal of observed) {
+      assert.equal(getEventListeners(signal, 'abort').length, 0, 'completed request retains an abort listener');
+    }
+  } finally {
+    if (descriptor) Object.defineProperty(AbortSignal.prototype, 'addEventListener', descriptor);
+    else delete AbortSignal.prototype.addEventListener;
+    release(); service.dispose();
+  }
 });
 
 test('host cancellation settles when the host is released even if its guard never resolves', async () => {
