@@ -149,11 +149,14 @@ test('a closing animation retains the native top layer and reopening cancels sta
     await window.a.controller.open();
   });
   await expect(page.locator('#dialog-1')).toHaveAttribute('data-state', 'open');
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
   await page.evaluate(() => window.a.controller.close());
   await expect(page.locator('#dialog-1')).toHaveAttribute('data-state', 'closing');
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
   await expect(page.locator('#dialog-1')).toHaveAttribute('open', '');
   await page.evaluate(() => window.a.controller.open());
   await expect(page.locator('#dialog-1')).toHaveAttribute('data-state', 'open');
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
   expect(await page.evaluate(() => window.a.events.some(event => event.type === 'after-close'))).toBe(false);
 });
 
