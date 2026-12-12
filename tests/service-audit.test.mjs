@@ -151,3 +151,61 @@ test('two service instances own independent stacks and host lifetimes', async ()
     assert.deepEqual(await second.closed, { reason: 'programmatic', value: 17 });
   } finally { releaseA(); releaseB(); a.dispose(); b.dispose(); }
 });
+
+test('a rejected host close clears its proposed result without settling the entry', async () => {
+  const service=createModalService(),release=service.host();
+  const failure=new Error('Host close rejected');
+  try{
+    const handle=service.open({title:'Rejected'});
+    let settled=false;
+    void handle.closed.then(()=>{settled=true;});
+    service.attach(handle.id,{close:async()=>{throw failure;},focus(){}});
+    await assert.rejects(handle.close('obsolete'),error=>error===failure);
+    assert.equal(settled,false);
+    assert.deepEqual(service.getSnapshot().map(entry=>entry.id),[handle.id]);
+    service.finish(handle.id,'programmatic');
+    assert.deepEqual(await handle.closed,{reason:'programmatic',value:undefined});
+    assert.deepEqual(service.getSnapshot(),[]);
+  }finally{release();service.dispose();}
+});
+
+test('a failed host close allows a fresh request with its own result',async()=>{
+  const service=createModalService(),release=service.host();
+  const failure=new Error('Temporary host failure');
+  try{
+    const handle=service.open({title:'Retry'});
+    let calls=0;
+    service.attach(handle.id,{
+      close:async()=>{if(++calls===1)throw failure;return true;},focus(){},
+    });
+    await assert.rejects(handle.close('discarded'),error=>error===failure);
+    const value={saved:42};
+    assert.equal(await handle.close(value),true);
+    assert.equal(calls,2);
+    service.finish(handle.id,'programmatic');
+    const result=await handle.closed;
+    assert.equal(result.reason,'programmatic');
+    assert.equal(result.value,value);
+  }finally{release();service.dispose();}
+});
+
+test('finishing an entry before the scheduled host request does not call released controls',async()=>{
+  const service=createModalService(),release=service.host();
+  let calls=0;
+  try{
+    const handle=service.open({title:'Already settled'});
+    service.attach(handle.id,{close:async()=>{calls++;return true;},focus(){}});
+    const request=handle.close(42);
+    service.finish(handle.id,'native');
+    assert.equal(await request,false);
+    assert.deepEqual(await handle.closed,{reason:'native',value:undefined});
+    assert.equal(calls,0);
+    assert.deepEqual(service.getSnapshot(),[]);
+  }finally{release();service.dispose();}
+});
+
+test('disposed service cannot acquire a new host',()=>{
+  const service=createModalService();
+  service.dispose();
+  assert.throws(()=>service.host(),/disposed/);
+});
