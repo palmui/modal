@@ -1336,3 +1336,38 @@ test('infinite consumer animation cannot prevent open or close completion',async
   expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
   await page.evaluate(()=>window.a.binding.destroy());
 });
+
+test('host presents existing entries and reentrant renderer additions without duplicate dialogs',async({page})=>{
+  await page.evaluate(async()=>{
+    const {createModalService,mountModalHost}=await import('/dist/index.js');
+    const service=createModalService();window.service=service;
+    window.renders=[];window.cleanups=[];
+    window.first=service.open({
+      title:'Existing first',
+      render(container){
+        window.renders.push('first');
+        const input=document.createElement('input');input.setAttribute('aria-label','Draft');container.append(input);
+        window.second=service.open({
+          title:'Reentrant second',
+          render(body){window.renders.push('second');body.append('Second body');return()=>window.cleanups.push('second');},
+        });
+        return()=>window.cleanups.push('first');
+      },
+    });
+    window.host=mountModalHost(document.body,service);
+  });
+  await expect(page.locator('dialog:modal')).toHaveCount(2);
+  await expect(page.getByRole('dialog',{name:'Reentrant second'})).toBeVisible();
+  expect(await page.evaluate(()=>window.renders)).toEqual(['first','second']);
+  expect(await page.evaluate(()=>window.service.getSnapshot().map(entry=>entry.options.title))).toEqual(['Existing first','Reentrant second']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog:modal')).toHaveCount(1);
+  await expect(page.getByRole('dialog',{name:'Existing first'}).locator('input')).toBeFocused();
+  expect(await page.evaluate(()=>window.second.closed)).toEqual({reason:'escape',value:undefined});
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.first.closed)).toEqual({reason:'escape',value:undefined});
+  expect(await page.evaluate(()=>window.cleanups)).toEqual(['second','first']);
+  expect(await page.evaluate(()=>document.body.style.overflowY)).toBe('');
+  await page.evaluate(()=>{window.host.destroy();window.service.dispose();});
+});
