@@ -65,3 +65,24 @@ test('partial coverage still rejects empty captures, including mixed valid and e
     }
   });
 });
+
+test('coverage rejects captures from a different origin or outside the compiled path',async()=>{
+  await withModule(async(dist,output)=>{
+    for(const url of ['http://127.0.0.1:5175/dist/probe.js','http://127.0.0.1:5174/src/probe.js']){
+      await assert.rejects(()=>summarizeBrowserCoverage([[{...entry(1,1),url}]],dist,output),/Unexpected browser coverage URL/);
+    }
+  });
+});
+
+test('coverage rejects a served module that does not belong to the compiled package',async()=>{
+  await withModule(async(dist,output)=>{
+    await assert.rejects(()=>summarizeBrowserCoverage([[{...entry(1,1),url:'http://127.0.0.1:5174/dist/absent.js'}]],dist,output),/Unexpected compiled module: absent.js/);
+  });
+});
+
+test('coverage rejects missing source text and empty range lists separately',async()=>{
+  await withModule(async(dist,output)=>{
+    await assert.rejects(()=>summarizeBrowserCoverage([[{...entry(1,1),source:undefined}]],dist,output),/Missing source or ranges: probe.js/);
+    await assert.rejects(()=>summarizeBrowserCoverage([[{...entry(1,1),functions:[]}]],dist,output),/Missing source or ranges: probe.js/);
+  });
+});
