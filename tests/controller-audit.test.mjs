@@ -161,3 +161,71 @@ test('forced-close synchronization notifies the owner for native and ancestor cl
     assert.equal(p.calls.filter(call => Array.isArray(call) && call[0] === 'hide').length, 4);
   } finally { controller.destroy(); }
 });
+
+test('a same-turn reversal before approval begins does not consult the obsolete owner',async()=>{
+  const callbacks=[],events=[],p=surface();
+  const controller=createModalController({
+    onOpenChange(next){callbacks.push(next);return true;},
+    onEvent(event){events.push(event);},
+  });
+  try{
+    controller.attach(p.port);
+    const opening=controller.open();
+    assert.equal(await controller.close(),true);
+    assert.equal(await opening,false);
+    await turn();
+    assert.deepEqual(callbacks,[]);
+    assert.deepEqual(events,[]);
+    assert.deepEqual(p.calls,[]);
+    assert.deepEqual(controller.getSnapshot(),{open:false,phase:'closed',pending:false});
+    assert.equal(await controller.open(),true);
+    await turn();
+    assert.deepEqual(callbacks,[true]);
+    assert.deepEqual(events,[{type:'open'},{type:'after-open'}]);
+  }finally{controller.destroy();}
+});
+
+test('owner approval rejection reports the original error and permits another open',async()=>{
+  const failure=new Error('Owner approval rejected'),events=[],p=surface();
+  let attempts=0;
+  const controller=createModalController({
+    onOpenChange(){if(++attempts===1)return Promise.reject(failure);return true;},
+    onEvent(event){events.push(event);},
+  });
+  try{
+    controller.attach(p.port);
+    assert.equal(await controller.open(),false);
+    assert.deepEqual(controller.getSnapshot(),{open:false,phase:'closed',pending:false});
+    assert.deepEqual(p.calls,[]);
+    assert.deepEqual(events,[{type:'error',error:failure}]);
+    assert.equal(await controller.open(),true);
+    await turn();
+    assert.deepEqual(controller.getSnapshot(),{open:true,phase:'open',pending:false});
+    assert.deepEqual(p.calls,['show','opening']);
+    assert.equal(attempts,2);
+  }finally{controller.destroy();}
+});
+
+test('forced-close observer failure and error observer failure cannot strand presentation',async()=>{
+  const failure=new Error('Forced observer'),reportFailure=new Error('Error observer');
+  const events=[],forced=[],p=surface();
+  const controller=createModalController({
+    initialOpen:true,
+    onForcedClose(context){forced.push(context.reason);throw failure;},
+    onEvent(event){events.push(event);if(event.type==='error')throw reportFailure;},
+  });
+  try{
+    controller.attach(p.port);
+    await turn();
+    controller.forceClose('native');
+    assert.deepEqual(controller.getSnapshot(),{open:false,phase:'closed',pending:false});
+    assert.deepEqual(forced,['native']);
+    assert.deepEqual(events.filter(e=>e.type==='error'),[{type:'error',error:failure}]);
+    assert.deepEqual(p.calls,['show','opening',['hide',true]]);
+    assert.equal(await controller.open(),true);
+    await turn();
+    assert.equal(controller.getSnapshot().phase,'open');
+    controller.destroy();
+    assert.deepEqual(controller.getSnapshot(),{open:false,phase:'closed',pending:false});
+  }finally{controller.destroy();}
+});
