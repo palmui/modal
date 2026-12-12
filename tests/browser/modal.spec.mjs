@@ -725,3 +725,120 @@ test('removing the supplied binding returnFocus override restores default opener
   await expect(opener).toBeFocused();
   await page.evaluate(()=>{window.a.binding.destroy();window.a.controller.destroy();});
 });
+
+// Colors from the accepted Tokens source revision 865787d: dialog and drawer
+// aliases resolve to color.bg.surface-raised and color.text.primary.
+const paletteCases = [
+  ['midnight','#252529','#f5f4f5'], ['graphite','#303030','#f0f0f0'],
+  ['ember','#262626','#e5e5e5'], ['slate','#2d3842','#f0f4f6'],
+  ['carbon','#232323','#fafafa'], ['smoke','#171717','#f4f4f4'],
+  ['porcelain','#ffffff','#18181b'], ['paper','#f8fbf9','#20302a'],
+];
+const cssRgb = hex => 'rgb('+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(', ')+')';
+for(const [theme,bg,fg] of paletteCases){
+  test('dialog and drawer inherit scoped theme '+theme+' while live',async({page})=>{
+    const initial=theme==='midnight'?'paper':'midnight';
+    const [,initialBg,initialFg]=paletteCases.find(([name])=>name===initial);
+    await page.evaluate(initial=>{
+      const scope=document.createElement('section');
+      scope.dataset.palmTheme=initial;
+      document.body.append(scope);
+      window.themeScope=scope;
+      window.host=window.mountModalHost(scope);
+      window.handle=window.host.service.open({title:'Theme check',content:'Content'});
+    },initial);
+    const dialog=page.locator('dialog'),panel=dialog.locator('.palm-ui-dialog__panel');
+    await expect(dialog).toHaveAttribute('data-state','open');
+    await expect(panel).toHaveCSS('background-color',cssRgb(initialBg));
+    await expect(panel).toHaveCSS('color',cssRgb(initialFg));
+    await page.evaluate(theme=>{window.themeScope.dataset.palmTheme=theme;},theme);
+    await expect(panel).toHaveCSS('background-color',cssRgb(bg));
+    await expect(panel).toHaveCSS('color',cssRgb(fg));
+    await page.evaluate(()=>window.handle.update({side:'right'}));
+    await expect(panel).toHaveCSS('background-color',cssRgb(bg));
+    await expect(panel).toHaveCSS('color',cssRgb(fg));
+    expect(await dialog.evaluate(node=>node.closest('[data-palm-theme]')===window.themeScope)).toBe(true);
+    await expect(page.locator('html')).toHaveAttribute('data-palm-theme','midnight');
+    await page.evaluate(()=>window.host.destroy());
+    await expect(dialog).toHaveCount(0);
+  });
+}
+
+for(const side of ['left','right']){
+  test('RTL '+side+' drawer retains physical side, keyboard dismissal and focus return',async({page})=>{
+    await page.setViewportSize({width:390,height:640});
+    const opener=page.locator('#opener');await opener.focus();
+    await page.evaluate(side=>{
+      document.documentElement.dir='rtl';
+      window.host=window.mountModalHost(document.body);
+      window.handle=window.host.service.open({title:'RTL drawer',side,size:'180px'});
+    },side);
+    const dialog=page.locator('dialog'), panel=dialog.locator('.palm-ui-dialog__panel');
+    await expect(dialog).toHaveAttribute('data-state','open');
+    await expect(panel).toHaveCSS('direction','rtl');
+    const box=await panel.boundingBox();expect(box).not.toBeNull();
+    expect(Math.abs(box.x-(side==='left'?0:210))).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.width-180)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.height-640)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    expect(await page.evaluate(()=>window.handle.closed)).toEqual({reason:'escape',value:undefined});
+  });
+}
+
+test('narrow dialog remains within viewport at CSS zoom and its close action works',async({page})=>{
+  await page.setViewportSize({width:320,height:480});
+  const opener=page.locator('#opener');await opener.focus();
+  await page.evaluate(async()=>{
+    document.documentElement.style.zoom='1.25';
+    window.a=window.create();
+    await window.a.controller.open();
+  });
+  const dialog=page.locator('#dialog-1'),panel=dialog.locator('section');
+  await expect(dialog).toHaveAttribute('data-state','open');
+  await expect(dialog.locator('input')).toBeFocused();
+  const box=await panel.boundingBox();expect(box).not.toBeNull();
+  expect(box.x).toBeGreaterThanOrEqual(-1);
+  expect(box.y).toBeGreaterThanOrEqual(-1);
+  expect(box.x+box.width).toBeLessThanOrEqual(321);
+  expect(box.y+box.height).toBeLessThanOrEqual(481);
+  const close=dialog.getByRole('button',{name:'Close',exact:true});
+  await expect(close).toBeInViewport();
+  await close.click();
+  await expect(dialog).not.toHaveAttribute('open','');
+  await expect(opener).toBeFocused();
+  await page.evaluate(()=>window.a.binding.destroy());
+});
+
+test('forced-colors preserves visible close focus and dialog border',async({page,browserName})=>{
+  await page.emulateMedia({forcedColors:'active'});
+  const active=await page.evaluate(()=>matchMedia('(forced-colors: active)').matches);
+  test.skip(browserName==='webkit'&&!active,'This WebKit build cannot emulate forced-colors; no acceptance credit.');
+  expect(active).toBe(true);
+  await page.locator('#opener').focus();
+  await page.evaluate(async()=>{window.a=window.create();await window.a.controller.open();});
+  const dialog=page.locator('#dialog-1'),panel=dialog.locator('section'),close=dialog.getByRole('button',{name:'Close',exact:true});
+  await expect(dialog).toHaveAttribute('data-state','open');
+  await expect(dialog.locator('input')).toBeFocused();
+  await page.keyboard.press('Tab');await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  const colors=await page.evaluate(()=>{
+    const probe=document.createElement('span');
+    document.body.append(probe);
+    try{
+      probe.style.color='Highlight';const highlight=getComputedStyle(probe).color;
+      probe.style.color='CanvasText';const text=getComputedStyle(probe).color;
+      return {highlight,text};
+    }finally{probe.remove();}
+  });
+  await expect(close).toHaveCSS('outline-style','solid');
+  await expect(close).toHaveCSS('outline-color',colors.highlight);
+  expect(await close.evaluate(node=>parseFloat(getComputedStyle(node).outlineWidth))).toBeGreaterThan(0);
+  await expect(panel).toHaveCSS('border-top-color',colors.text);
+  expect(await panel.evaluate(node=>parseFloat(getComputedStyle(node).borderTopWidth))).toBeGreaterThan(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toHaveAttribute('open','');
+  await expect(page.locator('#opener')).toBeFocused();
+  await page.evaluate(()=>window.a.binding.destroy());
+});
