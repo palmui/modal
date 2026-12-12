@@ -479,3 +479,57 @@ for(const mode of ['invalid selector','disabled','hidden','outside']){
     await page.evaluate(()=>window.a.binding.destroy());
   });
 }
+
+test('disabled and aria-disabled close controls cannot dismiss the active modal',async({page})=>{
+  await page.evaluate(async()=>{
+    window.guardReasons=[];
+    window.a=window.create({beforeClose:({reason})=>{window.guardReasons.push(reason);return true;}});
+    window.a.close.disabled=true;await window.a.controller.open();
+  });
+  const dialog=page.locator('#dialog-1'), close=dialog.getByRole('button',{name:'Close',exact:true});
+  await expect(dialog).toHaveAttribute('data-state','open');
+  const box=await close.boundingBox();expect(box).not.toBeNull();
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([]);
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  await page.evaluate(()=>{window.a.close.disabled=false;window.a.close.setAttribute('aria-disabled','true');});
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([]);
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  await page.evaluate(()=>window.a.close.removeAttribute('aria-disabled'));
+  await close.click();
+  await expect(dialog).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual(['button']);
+});
+
+test('pointercancel invalidates a pending backdrop gesture',async({page})=>{
+  await page.evaluate(async()=>{
+    window.guardReasons=[];
+    window.a=window.create({beforeClose:({reason})=>{window.guardReasons.push(reason);return true;}});
+    await window.a.controller.open();
+    for(const type of ['pointerdown','pointercancel','pointerup']){
+      window.a.dialog.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,pointerType:'touch',pointerId:41,button:0}));
+    }
+  });
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([]);
+  await page.mouse.click(2,2);
+  await expect(page.locator('#dialog-1')).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual(['backdrop']);
+});
+
+test('composing Escape and an already handled Escape do not request dismissal',async({page})=>{
+  await page.evaluate(async()=>{
+    window.guardReasons=[];
+    const a=window.create({beforeClose:({reason})=>{window.guardReasons.push(reason);return true;}});
+    window.a=a;await a.controller.open();
+    a.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true}));
+    a.input.addEventListener('keydown',event=>event.preventDefault(),{once:true});
+    a.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  });
+  await expect(page.locator('#dialog-1:modal')).toHaveCount(1);
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dialog-1')).not.toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.guardReasons)).toEqual(['escape']);
+});
