@@ -1,0 +1,77 @@
+name: Audit comparative performance
+on:
+  push:
+    branches: [test-audit]
+    paths:
+      - '.github/workflows/audit-performance.yml'
+      - 'tests/performance/**'
+      - 'src/**'
+      - 'styles/**'
+      - 'package.json'
+      - 'tsconfig.json'
+permissions:
+  contents: read
+env:
+  CORE_SHA: 043c9edbf1542377184c4e9ef47a11118b8ffa53
+  TOKENS_SHA: 865787d4d23585c1d89607b1fb5b64aa761fe7d1
+  PALMUI_BASE_SHA: ee96f63a2b90a2fb5001868df60481ca8b6db701
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/core
+          ref: ${{ env.CORE_SHA }}
+          path: .dependencies/core
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/tokens
+          ref: ${{ env.TOKENS_SHA }}
+          path: .dependencies/tokens
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.PALMUI_BASE_SHA }}
+          path: .dependencies/modal-baseline
+          persist-credentials: false
+      - name: Build both exact revisions against one dependency set
+        run: |
+          test "$(git -C .dependencies/core rev-parse HEAD)" = "$CORE_SHA"
+          test "$(git -C .dependencies/tokens rev-parse HEAD)" = "$TOKENS_SHA"
+          test "$(git -C .dependencies/modal-baseline rev-parse HEAD)" = "$PALMUI_BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          (cd .dependencies/core && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
+          (cd .dependencies/tokens && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
+          npm install --ignore-scripts --no-save "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" focus-trap@8.2.6 tabbable@6.5.3
+          npm run build
+          ln -s "$GITHUB_WORKSPACE/node_modules" .dependencies/modal-baseline/node_modules
+          (cd .dependencies/modal-baseline && npm run build)
+          diff -r styles .dependencies/modal-baseline/styles
+          node --version
+          npm --version
+          npm ls --depth=0
+          uname -a
+          lscpu
+          mkdir -p coverage/performance
+          sha256sum dist/*.js .dependencies/modal-baseline/dist/*.js > coverage/performance/build-sha256.txt
+          sha256sum "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" > coverage/performance/dependencies-sha256.txt
+      - run: npx playwright install --with-deps chromium
+      - name: Measure paired browser workloads
+        run: node tests/performance/compare.mjs
+      - name: Archive comparable performance measurements
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: modal-performance-${{ github.sha }}
+          path: coverage/performance/
+          if-no-files-found: warn
+          retention-days: 7
