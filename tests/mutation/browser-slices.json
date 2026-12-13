@@ -1,8 +1,8 @@
 {
   "dom": {
-    "mode": "control-line"
+    "mode": "full"
   },
   "host": {
-    "mode": "control-line"
+    "mode": "full"
   }
 }

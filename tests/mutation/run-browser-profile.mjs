@@ -14,11 +14,11 @@ const offset = positions[0].index;
 const line = source.slice(0, offset).split('\n').length;
 const column = offset - source.lastIndexOf('\n', offset - 1);
 const plan = JSON.parse(readFileSync('browser-slices.json', 'utf8'))[scope];
-assert.ok(plan && (plan.mode === 'control-line' || plan.mode === 'range'));
-const start = plan.mode === 'control-line' ? line : plan.start;
-const end = plan.mode === 'control-line' ? line : plan.end;
+assert.ok(plan && (['control-line', 'range', 'full'].includes(plan.mode)));
+const start = plan.mode === 'full' ? 1 : plan.mode === 'control-line' ? line : plan.start;
+const end = plan.mode === 'full' ? lines.length : plan.mode === 'control-line' ? line : plan.end;
 assert.ok(Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
-  start >= 1 && end >= start && end <= lines.length && end - start < 20,
+  start >= 1 && end >= start && end <= lines.length && (plan.mode === 'full' || end - start < 20),
   'Invalid bounded compiled-source range');
 const configFile = 'stryker.browser.config.json';
 const env = { ...process.env, CI: 'true' };
@@ -32,10 +32,11 @@ function run(args, extra = {}) {
 }
 function profile(first, last, calibration, reportFile, baselineCount) {
   const command = 'node browser-command.mjs' + (calibration ? ' ' + scope : '');
+  const full = !calibration && plan.mode === 'full';
   writeFileSync(configFile, JSON.stringify({
-    mutate: [file + ':' + first + '-' + last],
+    mutate: [full ? file : file + ':' + first + '-' + last],
     testRunner: 'command', commandRunner: { command }, coverageAnalysis: 'off',
-    concurrency: 1, timeoutMS: 20000, timeoutFactor: 3,
+    concurrency: full ? 3 : 1, timeoutMS: 30000, timeoutFactor: 4,
     reporters: ['clear-text', 'progress', 'json'], jsonReporter: { fileName: reportFile },
   }, null, 2));
   rmSync(reportFile, { force: true });
@@ -76,12 +77,13 @@ try {
   if (start <= line && line <= end) control(mutants);
   const statuses = {};
   for (const mutant of mutants) statuses[mutant.status] = (statuses[mutant.status] ?? 0) + 1;
-  const summary = { scope, start, end, compiledLines: lines.length, baselineTests: count,
+  const summary = { scope, mode: plan.mode, start, end, compiledLines: lines.length, baselineTests: count,
     total: mutants.length, statuses, calibration: 'assertion-detected',
     assertionKills: mutants.filter(m => m.status === 'Killed' && /BROWSER_ASSERTION_FAILURE/.test(m.statusReason ?? '')).length,
     runnerFailureKills: mutants.filter(m => m.status === 'Killed' && /BROWSER_RUNNER_FAILURE/.test(m.statusReason ?? '')).length };
   writeFileSync('reports/profile-summary.json', JSON.stringify(summary, null, 2));
   console.log('BROWSER_MUTATION_PROFILE ' + JSON.stringify(summary));
+  assert.equal(summary.runnerFailureKills, 0, 'Runner failures require diagnosis; raw results retained, no accepted score');
 } finally {
   rmSync(configFile, { force: true });
   assert.equal(readFileSync(file, 'utf8'), source, 'Mutation altered compiled baseline');

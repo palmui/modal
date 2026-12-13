@@ -7,6 +7,9 @@ on:
       - 'tests/mutation/browser-*.mjs'
       - 'tests/mutation/browser-slices.json'
       - 'tests/mutation/run-browser-profile.mjs'
+      - 'tests/browser/**'
+      - 'playwright.config.mjs'
+      - 'src/**'
 permissions:
   contents: read
 env:
@@ -16,7 +19,7 @@ jobs:
   mutation:
     name: Browser mutation (${{ matrix.scope }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -70,7 +73,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/palmui-core-0.1.0.tgz" "$RUNNER_TEMP/palmui-tokens-0.1.0.tgz" > dependencies-sha256.txt
           printf '%s\n' "$GITHUB_SHA" > audit-sha.txt
           ./node_modules/.bin/playwright install --with-deps chromium
-      - name: Calibrate and execute bounded browser mutation slice
+      - name: Calibrate and execute browser mutation profile
         env:
           AUDIT_SCOPE: ${{ matrix.scope }}
         run: |

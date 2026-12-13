@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
 
 const require = createRequire(import.meta.url);
 const calibration = process.argv[2];
@@ -11,10 +12,20 @@ const names = {
   host: 'host accessible name, description and close label follow option updates and removal',
 };
 if (calibration && !Object.hasOwn(names, calibration)) throw new Error('Unknown browser calibration');
+// Ask the OS for an unused loopback port per invocation. Vite uses strictPort
+// and Playwright never reuses a server, so a collision is an infrastructure
+// error rather than a passing test against another worker's modules.
+const reservation = createServer();
+await new Promise((resolve, reject) => {
+  reservation.once('error', reject);
+  reservation.listen(0, '127.0.0.1', resolve);
+});
+const port = reservation.address().port;
+await new Promise((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
 const dir = mkdtempSync(join(tmpdir(), 'modal-mutation-browser-'));
 const report = join(dir, 'playwright.json');
 const env = { ...process.env, CI: 'true', PALMUI_BROWSER_COVERAGE: '0',
-  PALMUI_BROWSER_MUTATION: '1',
+  PALMUI_BROWSER_MUTATION: '1', PALMUI_MUTATION_PORT: String(port),
   PLAYWRIGHT_JSON_OUTPUT_FILE: report };
 delete env.PALMUI_COMBINED_RUN;
 const args = [require.resolve('@playwright/test/cli'), 'test',
